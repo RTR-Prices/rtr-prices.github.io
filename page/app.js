@@ -39,6 +39,8 @@ function heat(x) {
 }
 function span(cls, text) { return el('span', { class: cls }, text); }
 const wait = () => span('wait', 'more days needed');
+// What visitors read; page addresses and saved prices keep the short name.
+const label = ruleset => ruleset === 'Normal' ? 'Normal (PvE)' : ruleset;
 const house = () => O.houses.find(h => h.ruleset === S.ruleset && h.faction === S.faction);
 
 // ---- header, choices -------------------------------------------------
@@ -53,7 +55,7 @@ function choices() {
   const rulesets = [...new Set(O.houses.map(h => h.ruleset))];
   const factions = O.houses.filter(h => h.ruleset === S.ruleset).map(h => h.faction);
   const make = (list, key) => list.map(v => {
-    const b = el('button', { type: 'button', 'aria-pressed': S[key] === v }, v);
+    const b = el('button', { type: 'button', 'aria-pressed': S[key] === v }, label(v));
     b.addEventListener('click', () => { choose(key === 'ruleset' ? v : S.ruleset, key === 'faction' ? v : S.faction); });
     return b;
   });
@@ -152,8 +154,8 @@ function sparkline(p, w = 130, h = 26) {
   v.forEach((c, i) => { if (c == null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(c).toFixed(1); pen = true; });
   const last = v.findLastIndex(c => c != null);
   return el('svg', { width: w, height: h, class: 'spark', 'aria-hidden': 'true' },
-    el('path', { d, fill: 'none', stroke: '#d4a84a', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }),
-    el('circle', { cx: X(last), cy: Y(v[last]), r: 2.5, fill: '#d4a84a' }));
+    el('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }),
+    el('circle', { cx: X(last), cy: Y(v[last]), r: 2.5, fill: 'currentColor' }));
 }
 
 // ---- overview ------------------------------------------------------------
@@ -189,11 +191,11 @@ function drawOverview() {
   if (phone.matches) {
     const h = house();
     out.push(el('div', { class: 'card' }, el('div', { style: 'padding: 12px 13px' },
-      el('div', { class: 'top' }, span('name', `${h.ruleset} ${h.faction}`), el('span', null, h.items.toLocaleString('en-US') + ' items')),
+      el('div', { class: 'top' }, span('name', `${label(h.ruleset)} ${h.faction}`), el('span', null, h.items.toLocaleString('en-US') + ' items')),
       el('div', { class: 'pair' }, [['Days of prices', String(h.days)], ...facts(h)].map(([a, b]) => el('div', null, el('small', null, a), b))))));
   } else {
     out.push(table('glance', heads, O.houses.map(h => {
-      const b = el('button', { type: 'button' }, `${h.ruleset} ${h.faction}`);
+      const b = el('button', { type: 'button' }, `${label(h.ruleset)} ${h.faction}`);
       const tr = el('tr', { class: h === house() ? 'on' : null }, el('td', null, b), el('td', null, h.items.toLocaleString('en-US')), el('td', null, String(h.days)), facts(h).map(f => el('td', null, f[1])));
       tr.addEventListener('click', () => go(h));
       return tr;
@@ -202,19 +204,19 @@ function drawOverview() {
 
   // Charts sit two by two; a last one on its own gets the full width.
   const charts = [], keys = [...new Set(mine.flatMap(h => Object.keys(h.level)))].sort();
-  if (keys.length >= 2) charts.push(['line', `Market prices compared with usual (${S.ruleset})`, keys.map(k => dayName(k)), mine.map(h => ({ name: h.faction, vals: keys.map(k => h.level[k] ?? null) })), pct, null]);
+  if (keys.length >= 2) charts.push(['line', `Market prices compared with usual: ${label(S.ruleset)}`, keys.map(k => dayName(k)), mine.map(h => ({ name: h.faction, vals: keys.map(k => h.level[k] ?? null) })), pct, null]);
   const rs = [...new Set(O.houses.map(h => h.ruleset))], fs = [...new Set(O.houses.map(h => h.faction))];
   const week = mine.filter(h => h.week), hours = mine.filter(h => h.hour);
   const rough = 'No clear pattern so far, so take this as a rough picture.';
-  charts.push(['bar', 'Items for sale today', rs, fs.map(f => ({ name: f, vals: rs.map(r => (O.houses.find(h => h.ruleset === r && h.faction === f) || {}).listed ?? null) })), v => Math.round(v).toLocaleString('en-US'), null]);
-  if (week.length) charts.push(['bar', `Which weekday sells highest (${S.ruleset})`, DAY.map(d => d.slice(0, 3)), week.map(h => ({ name: h.faction, vals: h.week })), pct, week.some(h => h.day) ? null : rough]);
-  if (hours.length) charts.push(['line', `Best time of day to sell (${S.ruleset})`, [...Array(24).keys()].map(hourName), hours.map(h => ({ name: h.faction, vals: h.hour })), pct, hours.some(h => h.time) ? null : rough]);
+  charts.push(['bar', 'Items for sale today', rs.map(label), fs.map(f => ({ name: f, vals: rs.map(r => (O.houses.find(h => h.ruleset === r && h.faction === f) || {}).listed ?? null) })), v => Math.round(v).toLocaleString('en-US'), null]);
+  if (week.length) charts.push(['bar', `Which weekday sells highest: ${label(S.ruleset)}`, DAY.map(d => d.slice(0, 3)), week.map(h => ({ name: h.faction, vals: h.week })), pct, week.some(h => h.day) ? null : rough]);
+  if (hours.length) charts.push(['line', `Best time of day to sell: ${label(S.ruleset)}`, [...Array(24).keys()].map(hourName), hours.map(h => ({ name: h.faction, vals: h.hour })), pct, hours.some(h => h.time) ? null : rough]);
   out.push(el('h2', null, 'Charts'), el('div', { class: 'charts' }, charts.map((c, i) => chart(...c, i === charts.length - 1 && i % 2 === 0))));
   if (!week.length || !hours.length) out.push(el('p', { class: 'muted' }, 'More charts appear as prices build up: time of day after about a week, weekdays after about three weeks.'));
 
   const top = O.top;
   if (top.length) {
-    out.push(el('h2', null, `Where timing pays the most (${S.ruleset} ${S.faction})`));
+    out.push(el('h2', null, `Where timing pays the most: ${label(S.ruleset)} ${S.faction}`));
     if (phone.matches) out.push(el('div', { class: 'cards' }, top.map(([name, usual, d, t, gain]) => el('div', { class: 'card' }, el('div', { style: 'padding: 11px 13px' },
       el('div', { class: 'top' }, span('name', name), span('sell', '+' + money(gain))), el('p', { class: 'muted' }, 'Usually ' + money(usual)), timing(d, t))))));
     else out.push(table('top', ['Item', 'Usual price', 'Best day to sell', 'Cheapest day to buy', 'Best time to sell', 'Cheapest time to buy', 'Extra per sale'], top.map(([name, usual, d, t, gain]) =>
