@@ -1,0 +1,4 @@
+# These prices are for players to read. Bots and scrapers, please stay away.
+# See terms.html for this page's terms.
+User-agent: *
+Disallow: /

@@ -1,0 +1,11 @@
+Rags to Riches price page
+Copyright (c) 2026 Goldwhisperer. All Rights Reserved.
+
+The code, text and layout here are the property of Goldwhisperer. You may
+use the page for your own personal play. Being able to read the code does not
+give permission to copy, re-upload, change or reuse it.
+
+World of Warcraft and Blizzard Entertainment are trademarks or registered
+trademarks of Blizzard Entertainment, Inc., in the U.S. and/or other countries.
+This page is not made or endorsed by Blizzard. Auction prices come from
+Blizzard's Battle.net API.
