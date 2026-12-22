@@ -1,0 +1,96 @@
+name: Hourly prices
+
+on:
+  schedule:
+    - cron: "23 * * * *"   # once an hour, away from GitHub's busy start of the hour
+  workflow_dispatch:       # the "Run workflow" button
+
+permissions: {}
+
+concurrency:
+  group: prices
+  cancel-in-progress: false
+
+jobs:
+  prices:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write    # tidy up old saved history
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet numpy==2.5.3
+      - name: Get the saved price history
+        uses: actions/cache/restore@v6
+        with:
+          path: history.enc
+          key: history-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: history-
+      # The saved history is locked with the key, because anyone can open the
+      # storage of a public project.
+      - name: Unlock the price history
+        env:
+          LOCK: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+        run: |
+          mkdir -p state
+          if [ -f history.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:LOCK -in history.enc -out history.tar &&
+              tar -xf history.tar -C state || { echo "::warning::The saved history could not be opened, so it starts again."; rm -rf state; mkdir state; }
+            rm -f history.tar history.enc
+          fi
+      - name: Download prices
+        id: prices
+        env:
+          BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+          BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+        run: python prices.py download state
+      - name: Lock the price history
+        if: steps.prices.outputs.ready == 'true'
+        env:
+          LOCK: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+        run: tar -c -C state . | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:LOCK -out history.enc
+      - name: Save the price history
+        if: steps.prices.outputs.ready == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: history.enc
+          key: history-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Build the page
+        if: steps.prices.outputs.ready == 'true'
+        run: python prices.py page state site
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.prices.outputs.ready == 'true'
+        with:
+          path: site
+      - name: Put the page online
+        if: steps.prices.outputs.ready == 'true'
+        id: deploy
+        uses: actions/deploy-pages@v5
+      - name: Remove old copies of the history
+        if: steps.prices.outputs.ready == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=history-&sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[1:][].id' |
+          while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"; done
+      - name: Say what went wrong with the key
+        if: steps.prices.outputs.problem != ''
+        env:
+          PROBLEM: ${{ steps.prices.outputs.problem }}
+        run: |
+          echo "::error::$PROBLEM"
+          exit 1
