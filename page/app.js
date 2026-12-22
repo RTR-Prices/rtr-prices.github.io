@@ -62,12 +62,12 @@ function choices() {
   $('rulesets').replaceChildren(...make(rulesets, 'ruleset'));
   $('factions').replaceChildren(...make(factions, 'faction'));
 }
-function choose(ruleset, faction) {
+function choose(ruleset, faction, tab = S.tab) {
   const here = O.houses.filter(h => h.ruleset === ruleset);
   const pick = here.find(h => h.faction === faction) || here[0] || O.houses[0];
   if (pick.page === O.page) return;
   try { localStorage.setItem('rtr-page', pick.page); sessionStorage.setItem('rtr-find', S.q); } catch { /* private mode */ }
-  location.href = pick.page + '#tab-is-' + S.tab;
+  location.href = pick.page + '#tab-is-' + tab;
 }
 function openTab(tab, focus) {
   S.tab = tab; S.n = STEP;
@@ -179,7 +179,10 @@ function drawOverview() {
   if (anyDay) heads.push('Best day to sell', 'Cheapest day to buy');
   if (anyHour) heads.push('Best time to sell', 'Cheapest time to buy');
   if (anyMarket) heads.push('Market this week');
-  const go = h => { choose(h.ruleset, h.faction); };
+  const go = h => {      // to that auction house's price list
+    if (h !== house()) { choose(h.ruleset, h.faction, 'days'); return; }
+    openTab('days', true); scrollTo(0, 0);
+  };
   const facts = h => {
     const c = [];
     if (anyDay) c.push(['Best day to sell', h.day ? el('span', null, span('sell', DAY[h.day[0]]), badge(h.day[4])) : unclear(h.day)], ['Cheapest day to buy', h.day ? span('buy', DAY[h.day[2]]) : '']);
@@ -190,9 +193,11 @@ function drawOverview() {
   out.push(el('h2', null, 'At a glance'));
   if (phone.matches) {
     const h = house();
-    out.push(el('div', { class: 'card' }, el('div', { style: 'padding: 12px 13px' },
-      el('div', { class: 'top' }, span('name', `${label(h.ruleset)} ${h.faction}`), el('span', null, h.items.toLocaleString('en-US') + ' items')),
-      el('div', { class: 'pair' }, [['Days of prices', String(h.days)], ...facts(h)].map(([a, b]) => el('div', null, el('small', null, a), b))))));
+    const card = el('div', { class: 'card', id: 'glance' }, el('div', { style: 'padding: 12px 13px' },
+      el('div', { class: 'top' }, el('button', { type: 'button', class: 'name' }, `${label(h.ruleset)} ${h.faction}`), el('span', null, h.items.toLocaleString('en-US') + ' items')),
+      el('div', { class: 'pair' }, [['Days of prices', String(h.days)], ...facts(h)].map(([a, b]) => el('div', null, el('small', null, a), b)))));
+    card.addEventListener('click', () => go(h));
+    out.push(card);
   } else {
     out.push(table('glance', heads, O.houses.map(h => {
       const b = el('button', { type: 'button' }, `${label(h.ruleset)} ${h.faction}`);
