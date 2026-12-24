@@ -133,6 +133,7 @@ td.money { text-align: right; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; margin-top: 7px; font-size: 14px; }
 .pair small { display: block; color: var(--muted); font-size: 12px; }
 .card .sub { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 7px; font-size: 14px; }
+.card .changes { flex-wrap: wrap; gap: 3px 14px; }
 .card .more-in { border-top: 1px solid var(--line); padding: 10px 13px; font-size: 14px; }
 .wk { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; font-size: 13px; }
 .wk div { border-radius: 4px; padding: 4px 0; }

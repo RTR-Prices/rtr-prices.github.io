@@ -175,11 +175,16 @@ function sparkline(p, w = 130, h = 26, days = 14) {
 // ---- one item's price history ----------------------------------------------
 const DAYS = Math.max(1, ...O.rows.map(r => r[8].length));      // days of prices this auction house has
 const shortMoney = c => c >= 10000 ? (+(c / 10000).toFixed(2)).toLocaleString('en-US') + 'g' : c >= 100 ? +(c / 100).toFixed(2) + 's' : c + 'c';
+const priceNow = r => r[12] == null ? span('wait', 'none now') : money(r[12]);
+// The daily prices for a small line, ending at the price now.
+const recent = r => r[12] == null ? r[8] : [r[12], ...r[8].slice(1)];
+// The changes in price that we know, with their names.
+const changes = r => [['Since last hour', changeText(HOUR.get(r))], [TREND_NAME, changeText(TREND.get(r))]].filter(c => c[1]);
 function facts(r) {
   const p = r[8].map((v, i) => [v, O.shown[i]]).filter(a => a[0] != null), by = [...p].sort((a, b) => a[0] - b[0]);
   const on = a => el('span', null, money(a[0]), span('when', dayName(a[1])));
-  return [['Today', r[8][0] == null ? span('wait', 'none today') : money(r[8][0])], ['Usual price', money(r[1])],
-    ...(p.length > 1 ? [['Lowest seen', on(by[0])], ['Highest seen', on(by.at(-1))]] : [])];
+  return [['Now', priceNow(r)], ['Usual price', money(r[1])],
+    ...(p.length > 1 ? [['Lowest day', on(by[0])], ['Highest day', on(by.at(-1))]] : [])];
 }
 // The skill a crafted item needs and what its recipe costs here, when a recipe for it has been sold here.
 function learn(r) {
@@ -192,7 +197,7 @@ function wowhead(r) {
   const links = [to(r, 'Item on Wowhead'), to(RECIPES.get(r[0])?.row, 'Recipe on Wowhead')].filter(Boolean);
   return links.length ? el('p', { class: 'links' }, links) : null;
 }
-const recipePrice = c => c.row[8][0] == null ? span('wait', 'none today') : money(c.row[8][0]);
+const recipePrice = c => priceNow(c.row);
 // What the game shows about the item, from Blizzard's item list. Empty when Blizzard has nothing on it.
 function gameInfo(r) {
   const lines = (r[10] || []).map(i => O.lines[i]);
@@ -215,6 +220,7 @@ function openItem(r) {
   const close = el('button', { type: 'button', class: 'close', 'aria-label': 'Close' }, '\u00d7');
   close.addEventListener('click', () => $('item').close());
   const list = facts(r), sell = (a, name) => el('span', null, span('sell', name(a[0])), badge(a[4]));
+  list.splice(2, 0, ...changes(r));
   list.push(...learn(r));
   if (r[4]) list.push(['Highest price day', sell(r[4], i => DAY[i])]);
   if (r[6]) list.push(['Highest price time', sell(r[6], hourName)]);
@@ -222,7 +228,7 @@ function openItem(r) {
   $('item').showModal();
 }
 function peek(ev, r) {
-  const small = sparkline(r[8], 230, 70, DAYS);
+  const small = sparkline(recent(r), 230, 70, DAYS);
   $('tip').replaceChildren(item('b', r[0], r[9]), ...(RARITY[r[9]] ? [span('when', RARITY[r[9]])] : []), gameInfo(r) || '', small || '',
     ...facts(r).slice(0, 2).map(([a, b]) => el('div', { class: 'fact' }, span('muted', a), b)));
   place(ev);
@@ -257,7 +263,7 @@ function marketText(m) {
 function heading(h) {
   if (!Array.isArray(h)) return el('th', { scope: 'col' }, h);
   const [text, first, second] = h, on = S.sort === first || S.sort === second;
-  const up = ['name', 'low', 'todaylow', 'down'].includes(S.sort);
+  const up = ['name', 'low', 'nowlow', 'down', 'hourdown', 'skill', 'recipe'].includes(S.sort);
   const b = el('button', { type: 'button', class: 'sort' }, text, el('span', { class: 'arrow', 'aria-hidden': 'true' }, on ? (up ? '\u25b2' : '\u25bc') : '\u2195'));
   b.addEventListener('click', () => sortBy(S.sort === first ? second : first, first));
   return el('th', { scope: 'col', 'aria-sort': on ? (up ? 'ascending' : 'descending') : 'none' }, b);
@@ -275,12 +281,12 @@ function rising() {
     const only = PROFESSIONS[S.job] ? materialsFor(S.job) : null;
     const found = O.rows.filter(r => r[1] >= 10 && TREND.get(r)?.clear === 1 && (!only || only.has(r[0]))).sort(byTrend(1)).slice(0, 25);
     const some = S.all25 ? found : found.slice(0, 10);
-    const price = r => money(r[8].find(v => v != null));
+    const price = r => money(r[12] ?? r[8].find(v => v != null));
     const up = r => span('sell', pct(TREND.get(r).change));
     if (!found.length) { list.replaceChildren(el('p', { class: 'note' }, 'Nothing is clearly going up right now.')); return; }
     const out = [phone.matches
       ? el('div', { class: 'cards' }, some.map((r, i) => card(r, [
-        el('div', { class: 'top' }, item('span', r[0], r[9], `${i + 1}. ${r[0]}`), el('span', null, price(r))), el('div', { class: 'sub' }, span('muted', 'Up from last week'), sparkline(r[8], 90, 22), up(r))])))
+        el('div', { class: 'top' }, item('span', r[0], r[9], `${i + 1}. ${r[0]}`), el('span', null, price(r))), el('div', { class: 'sub' }, span('muted', 'Up from last week'), sparkline(recent(r), 90, 22), up(r))])))
       : table('rising', ['', 'Item', 'Latest price', 'Last two weeks'], some.map((r, i) => el('tr', null, el('td', null, String(i + 1)), linked('td', r), el('td', { class: 'money' }, price(r)), lineCell(r))))];
     if (found.length > some.length) {
       const more = el('button', { type: 'button', class: 'more' }, `Show all ${found.length}`);
@@ -360,22 +366,26 @@ function timing(d, t) {
 }
 
 // ---- the two item lists ------------------------------------------------------
-// The change over the line shown: the newer half of the days against the older half, so
-// with two weeks of prices it's the last seven days against the seven before.
+// The change in price: now against yesterday's average, and once there are two weeks of prices,
+// the last seven days against the seven before.
 // null = not enough prices. Jumpy = odd listings swing the price too much for a fair percent.
 // Clear changes, once there are two weeks: nearly every newer day beats the older ones.
-const HALF = Math.min(7, DAYS >> 1);
+const WEEKS = DAYS >= 14;
+const TREND_NAME = WEEKS ? 'Since last week' : 'Since yesterday';
+const far = (a, b) => Math.max(a, b) > 2 * Math.min(a, b);
+const since = (r, old) => r[1] < 10 || r[12] == null || old == null ? null : { change: r[12] / old - 1, jumpy: far(r[12], old), clear: 0 };
 function trend(r) {
-  const need = Math.ceil(HALF * 0.7), all = r[8].slice(0, 14), some = a => a.filter(v => v != null);
-  const now = some(all.slice(0, HALF)), old = some(all.slice(Math.min(DAYS, 14) - HALF));
-  if (!HALF || r[1] < 10 || now.length < need || old.length < need) return null;
-  // The middle price of each half, so one silly listing doesn't make a trend.
+  if (!WEEKS) return since(r, r[8][1]);
+  if (r[1] < 10) return null;
+  const some = a => a.filter(v => v != null), now = some(r[8].slice(0, 7)), old = some(r[8].slice(7, 14));
+  if (now.length < 5 || old.length < 5) return null;
+  // The middle price of each week, so one silly listing doesn't make a trend.
   const middle = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-  const far = (a, b) => Math.max(a, b) > 2 * Math.min(a, b), odd = a => a.filter(v => far(v, middle(a))).length > a.length / 4;
+  const odd = a => a.filter(v => far(v, middle(a))).length > a.length / 4;
   const change = middle(now) / middle(old) - 1;
-  if (HALF < 3 ? some(all).some((v, i, a) => i && far(v, a[i - 1])) : odd(now) || odd(old)) return { change, jumpy: true, clear: 0 };
+  if (odd(now) || odd(old)) return { change, jumpy: true, clear: 0 };
   const higher = now.flatMap(a => old.map(b => a > b ? 1 : a < b ? 0 : 0.5)), share = higher.reduce((x, y) => x + y, 0) / higher.length;
-  return { change, clear: HALF < 7 ? 0 : change >= 0.05 && share >= 0.96 ? 1 : change <= -0.05 && share <= 0.04 ? -1 : 0 };
+  return { change, clear: change >= 0.05 && share >= 0.96 ? 1 : change <= -0.05 && share <= 0.04 ? -1 : 0 };
 }
 // Materials by kind, and the professions that gather or use them.
 const MATERIALS = {
@@ -649,14 +659,14 @@ for (const row of O.rows) {
   const name = /^(?:Pattern|Plans|Recipe|Schematic|Formula|Manual): (.+)/.exec(row[0])?.[1];
   if (!name) continue;
   const need = (row[10] || []).map(i => /^wRequires ([A-Z][A-Za-z ]+) \((\d+)\)$/.exec(O.lines[i])).find(m => m && CRAFTED[m[1]]);
-  const old = RECIPES.get(name), now = { row, job: need?.[1], skill: need ? +need[2] : 0 }, cost = c => c.row[8][0] ?? Infinity;
+  const old = RECIPES.get(name), now = { row, job: need?.[1], skill: need ? +need[2] : 0 }, cost = c => c.row[12] ?? Infinity;
   if (!old || cost(now) < cost(old)) RECIPES.set(name, now);      // two recipes for one item: the cheaper one
 }
 function crafted(p) {
   const names = p === 'all' ? new Set(Object.keys(CRAFTED).flatMap(k => [...craftedBy(k)])) : craftedBy(p);
   return r => names.has(r[0]) || (c => c?.job && (p === 'all' || c.job === p))(RECIPES.get(r[0]));
 }
-const skillOf = r => RECIPES.get(r[0])?.skill || 0, recipeCost = r => RECIPES.get(r[0])?.row[8][0] ?? 0;
+const skillOf = r => RECIPES.get(r[0])?.skill || 0, recipeCost = r => RECIPES.get(r[0])?.row[12] ?? 0;
 // Lowest or highest first. Items without a number go last either way.
 const byNumber = (get, way) => (a, b) => !get(a) - !get(b) || way * (get(a) - get(b)) || byName(a, b);
 // "potions" finds potions, and "bags" finds bags.
@@ -667,29 +677,30 @@ const MENUS = {
   craft: ['craft', 'Profession', [['all', 'All professions'], ...Object.keys(CRAFTED).map(p => [p, p])], crafted, 'Find an item, potions, bags...'],
 };
 const SURE_TEXT = 'Strong or fair shows how reliable that day or time has been.';
-const TREND = new Map(O.rows.map(r => [r, trend(r)]));
-const anyChange = O.rows.some(r => TREND.get(r)), anyTrend = anyChange && HALF === 7;
+const TREND = new Map(O.rows.map(r => [r, trend(r)])), HOUR = new Map(O.rows.map(r => [r, since(r, r[13])]));
+const anyChange = O.rows.some(r => TREND.get(r)), anyTrend = anyChange && WEEKS, anyHourly = O.rows.some(r => HOUR.get(r));
 const byName = (a, b) => a[0].localeCompare(b[0]);
-// Items without a price today go last, whichever way the list is sorted.
-const byToday = way => (a, b) => (a[8][0] == null) - (b[8][0] == null) || way * (a[8][0] - b[8][0]) || byName(a, b);
+// Items without a price now go last, whichever way the list is sorted.
+const byNow = way => (a, b) => (a[12] == null) - (b[12] == null) || way * (a[12] - b[12]) || byName(a, b);
 // The biggest change first. Items without a fair percent go last.
-const byTrend = way => (a, b) => {
-  const x = TREND.get(a), y = TREND.get(b), none = t => !t ? 2 : t.jumpy ? 1 : 0;
+const byChange = map => way => (a, b) => {
+  const x = map.get(a), y = map.get(b), none = t => !t ? 2 : t.jumpy ? 1 : 0;
   return none(x) - none(y) || (x && y && !x.jumpy ? way * (y.change - x.change) : 0) || byName(a, b);
 };
+const byTrend = byChange(TREND);
 const SORTS = {
   high: (a, b) => b[1] - a[1], low: (a, b) => a[1] - b[1], name: byName, nameback: (a, b) => byName(b, a),
   skill: byNumber(skillOf, 1), skillback: byNumber(skillOf, -1), recipe: byNumber(recipeCost, 1), recipeback: byNumber(recipeCost, -1),
-  today: byToday(-1), todaylow: byToday(1), up: byTrend(1), down: byTrend(-1),
+  now: byNow(-1), nowlow: byNow(1), up: byTrend(1), down: byTrend(-1), hourup: byChange(HOUR)(1), hourdown: byChange(HOUR)(-1),
 };
 let sortBy = () => {};
-// A row: [name, usual, days, vendor, day timing, weekdays, hour timing, week change, prices newest first, rarity, game info lines, item number]
+// A row: [name, usual, days, vendor, day timing, weekdays, hour timing, week change, prices newest first, rarity, game info lines, item number, price now, price an hour ago]
 function drawList() {
   const box = $(S.tab), tab = S.tab, menu = MENUS[tab];
   const q = el('input', { type: 'search', placeholder: menu ? menu[4] : 'Find an item...', 'aria-label': 'Find an item', value: S.q });
   const opts = { high: 'Highest price', low: 'Lowest price',
-    ...(anyChange ? { up: 'Trending up', down: 'Trending down' } : {}),
-    ...(tab !== 'best' ? { today: 'Highest today', todaylow: 'Lowest today' } : {}), name: 'Name A to Z', nameback: 'Name Z to A',
+    now: 'Highest now', nowlow: 'Lowest now',
+    ...(anyChange ? { up: 'Trending up', down: 'Trending down' } : {}), ...(anyHourly ? { hourup: 'Up since last hour', hourdown: 'Down since last hour' } : {}), name: 'Name A to Z', nameback: 'Name Z to A',
     ...(tab === 'craft' ? { skill: 'Lowest skill', skillback: 'Highest skill', recipe: 'Lowest recipe price', recipeback: 'Highest recipe price' } : {}) };
   if (!opts[S.sort]) S.sort = 'high';
   const sort = el('select', { 'aria-label': 'Sort by' }, Object.entries(opts).map(([k, v]) => el('option', { value: k, selected: S.sort === k ? '' : null }, v)));
@@ -730,25 +741,28 @@ function drawList() {
   else {
     notes.push(el('p', { class: 'muted', style: 'margin-top: 14px' }, 'The average lowest price for each day.' + (phone.matches ? '' : ' Click a heading to sort.')));
     notes.push(anyTrend ? el('p', { class: 'muted' }, 'Rising or falling means the price has clearly changed since last week.')
-      : el('p', { class: 'note' }, `Trends need two weeks of prices. We have ${days} so far.`));
+      : el('p', { class: 'note' }, `Rising and falling labels need two weeks of prices. We have ${days} ${days === 1 ? 'day' : 'days'} so far.`));
   }
-  box.replaceChildren(...notes, el('div', { class: 'tools' }, q, kind, skill, sort, count), tab === 'craft' ? el('p', { class: 'hint' }, 'Skill and recipe price come from recipes sold at this auction house. Enter your skill level to show only items at or below it.') : '', el('p', { class: 'hint' }, (phone.matches ? 'Tap' : 'Click') + ' an item to see its price history.' + (anyChange ? ' The % compares newer days with older ones.' : '')), O.rows.some(r => RARITY[r[9]]) ? el('p', { class: 'key' }, 'Item rarity: ', RARITY.map((name, i) => span('name q' + i, name))) : '', list);
+  box.replaceChildren(...notes, el('div', { class: 'tools' }, q, kind, skill, sort, count), tab === 'craft' ? el('p', { class: 'hint' }, 'Skill and recipe price come from recipes sold at this auction house. Enter your skill level to show only items at or below it.') : '', el('p', { class: 'hint' }, (phone.matches ? 'Tap' : 'Click') + ' an item to see its price history.' + ' Now is the latest hourly price.' + (!anyChange ? '' : WEEKS ? ' Last two weeks compares the last 7 days with the 7 before.' : " Since yesterday compares it with yesterday's average.")), O.rows.some(r => RARITY[r[9]]) ? el('p', { class: 'key' }, 'Item rarity: ', RARITY.map((name, i) => span('name q' + i, name))) : '', list);
   fill();
 }
-// For gatherers and crafters: today's price, where it's heading, and when it's highest.
+// The top of an item's card on a phone.
+const cardTop = r => [el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, priceNow(r))),
+  el('div', { class: 'sub' }, span('muted', 'Usually ' + money(r[1])), sparkline(recent(r), 90, 22)),
+  changes(r).length ? el('div', { class: 'sub changes' }, changes(r).map(([name, text]) => el('span', null, span('muted', name + ' '), text))) : null];
+// For gatherers and crafters: the price now, where it's heading, and when it's highest.
 function sellList(some) {
   const anyDay = O.rows.some(r => r[4] !== null), anyHour = O.rows.some(r => r[6] !== null), line = O.rows.some(r => r[8].length > 1);
   const sell = (a, name) => a ? el('span', null, span('sell', `${name(a[0])} ${pct(a[1])}`), badge(a[4])) : unclear(a);
-  const today = r => r[8][0] == null ? span('wait', 'none today') : money(r[8][0]), day = i => DAY[i];
+  const day = i => DAY[i];
   const craft = S.tab === 'craft', cost = r => RECIPES.has(r[0]) ? recipePrice(RECIPES.get(r[0])) : '';
   if (phone.matches) return el('div', { class: 'cards' }, some.map(r => card(r, [
-    el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, today(r))),
-    el('div', { class: 'sub' }, span('muted', 'Usually ' + money(r[1])), sparkline(r[8], 90, 22), trendText(r)),
+    ...cardTop(r),
     craft && RECIPES.has(r[0]) ? el('div', { class: 'sub' }, span('muted', skillOf(r) ? 'Skill ' + skillOf(r) : ''), el('span', null, span('muted', 'Recipe '), cost(r))) : null,
     anyDay || anyHour ? el('div', { class: 'pair' }, anyDay ? el('div', null, el('small', null, 'Highest price day'), sell(r[4], day)) : null, anyHour ? el('div', null, el('small', null, 'Highest price time'), sell(r[6], hourName)) : null) : null])));
-  const heads = [['Item', 'name', 'nameback'], ['Today', 'today', 'todaylow'], ['Usual price', 'high', 'low'], ...(line ? [LINE_HEAD] : []), ...(craft ? [['Skill', 'skill', 'skillback'], ['Recipe price', 'recipe', 'recipeback']] : []),
+  const heads = [...HEADS(), ...(line ? [LINE_HEAD] : []), ...(craft ? [['Skill', 'skill', 'skillback'], ['Recipe price', 'recipe', 'recipeback']] : []),
     ...(anyDay ? ['Highest price day'] : []), ...(anyHour ? ['Highest price time'] : [])];
-  const t = table(null, heads, some.map(r => el('tr', null, linked('td', r), el('td', { class: 'money' }, today(r)), el('td', { class: 'money' }, money(r[1])), line ? lineCell(r) : null,
+  const t = table(null, heads, some.map(r => el('tr', null, firstCells(r), line ? lineCell(r) : null,
     craft ? [el('td', null, skillOf(r) ? String(skillOf(r)) : ''), el('td', { class: 'money' }, cost(r))] : null,
     anyDay ? el('td', null, sell(r[4], day)) : null, anyHour ? el('td', null, sell(r[6], hourName)) : null)));
   t.classList.add('list');
@@ -757,26 +771,28 @@ function sellList(some) {
 function bestList(some, rows) {
   const anyDay = rows.some(r => r[4] !== null), anyHour = rows.some(r => r[6] !== null), line = rows.some(r => r[8].length > 1);
   if (phone.matches) return el('div', { class: 'cards' }, some.map(r => {
-    const top = [el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, money(r[1]))), line ? el('div', { class: 'sub' }, span('muted', 'Last two weeks'), sparkline(r[8], 90, 22), trendText(r)) : null, anyDay || anyHour ? timing(r[4], r[6]) : null];
+    const top = [...cardTop(r), anyDay || anyHour ? timing(r[4], r[6]) : null];
     return card(r, top, [r[5] ? el('div', { class: 'wk' }, r[5].map((v, i) => el('div', { style: r[4] ? heat(v) : null }, el('small', null, DAY[i].slice(0, 3)), v == null ? '-' : pct(v)))) : null,
       el('p', null, `Vendor pays ${r[3] ? money(r[3]) : 'nothing'}. ${r[2]} ${r[2] === 1 ? 'day' : 'days'} of prices.`)]);
   }));
-  const heads = [['Item', 'name', 'nameback'], ['Usual price', 'high', 'low'], ...(line ? [LINE_HEAD] : [])];
+  const heads = [...HEADS(), ...(line ? [LINE_HEAD] : [])];
   if (anyDay) heads.push('Highest price day', 'Lowest price day');
   if (anyHour) heads.push('Highest price time', 'Lowest price time');
   if (anyDay) heads.push(...DAY.map(d => d.slice(0, 3)));
   heads.push('Vendor pays', 'Days of prices');
-  const t = table(null, heads, some.map(r => el('tr', null, linked('td', r), el('td', { class: 'money' }, money(r[1])), line ? lineCell(r) : null, timingCells(r[4], r[6], anyDay, anyHour),
+  const t = table(null, heads, some.map(r => el('tr', null, firstCells(r), line ? lineCell(r) : null, timingCells(r[4], r[6], anyDay, anyHour),
     anyDay ? DAY.map((_, i) => el('td', { style: r[4] ? heat(r[5][i]) : null }, r[5] && r[5][i] != null ? pct(r[5][i]) : '')) : null,
     el('td', { class: 'money' }, r[3] ? money(r[3]) : ''), el('td', null, String(r[2])))));
   t.classList.add('list');
   return t;
 }
 // The line with its percent, in one cell.
-const lineCell = r => el('td', null, el('div', { class: 'line' }, sparkline(r[8]) || el('span'), trendText(r) || el('span')));
-const LINE_HEAD = anyChange ? ['Last two weeks', 'up', 'down'] : 'Last two weeks';
-function trendText(r) {
-  const t = TREND.get(r);
+const lineCell = r => el('td', null, el('div', { class: 'line' }, sparkline(recent(r)) || el('span'), changeText(TREND.get(r)) || el('span')));
+// The columns every item list starts with.
+const HEADS = () => [['Item', 'name', 'nameback'], ['Now', 'now', 'nowlow'], ['Usual price', 'high', 'low'], ...(anyHourly ? [['Since last hour', 'hourup', 'hourdown']] : [])];
+const firstCells = r => [linked('td', r), el('td', { class: 'money' }, priceNow(r)), el('td', { class: 'money' }, money(r[1])), anyHourly ? el('td', null, changeText(HOUR.get(r))) : null];
+const LINE_NAME = WEEKS ? 'Last two weeks' : 'Since yesterday', LINE_HEAD = anyChange ? [LINE_NAME, 'up', 'down'] : LINE_NAME;
+function changeText(t) {
   if (!t) return null;
   if (t.jumpy) return span('wait', 'jumpy');
   const way = +t.change.toFixed(2);
@@ -784,13 +800,11 @@ function trendText(r) {
 }
 function dayList(some, rows) {
   const shown = O.shown.slice(0, Math.min(21, DAYS));
-  if (phone.matches) return el('div', { class: 'cards' }, some.map(r => card(r, [
-    el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, r[8][0] == null ? span('wait', 'none today') : money(r[8][0]))),
-      el('div', { class: 'sub' }, span('muted', 'Usually ' + money(r[1])), sparkline(r[8], 90, 22), trendText(r))],
+  if (phone.matches) return el('div', { class: 'cards' }, some.map(r => card(r, cardTop(r),
     [el('div', { class: 'dl' }, shown.flatMap((d, i) => r[8][i] == null ? [] : [el('span', null, dayName(d, { weekday: 'short' })), el('span', null, money(r[8][i]))]))])));
   const line = rows.some(r => r[8].length > 1);
-  const heads = [['Item', 'name', 'nameback'], ['Usual price', 'high', 'low'], ...(line ? [LINE_HEAD] : []), ...shown.map((d, i) => i ? dayName(d, { weekday: 'short' }) : ['Today', 'today', 'todaylow'])];
-  const t = table(null, heads, some.map(r => el('tr', null, linked('td', r), el('td', { class: 'money' }, money(r[1])),
+  const heads = [...HEADS(), ...(line ? [LINE_HEAD] : []), ...shown.map((d, i) => i ? dayName(d, { weekday: 'short' }) : 'Today')];
+  const t = table(null, heads, some.map(r => el('tr', null, firstCells(r),
     line ? lineCell(r) : null, shown.map((_, i) => el('td', { class: 'money' }, money(r[8][i]))))));
   t.classList.add('list');
   return t;
