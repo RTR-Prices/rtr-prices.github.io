@@ -16,7 +16,7 @@ import datetime as dt
 import hashlib
 import json
 import os
-import random
+import re
 import shutil
 import sys
 import time
@@ -161,6 +161,11 @@ def delete_old(state, today):
     fresh = {k: v for k, v in names.items() if v[0] >= first}
     if len(fresh) < len(names):
         write_json(state / "names.json", fresh)
+    info = load_info(state)
+    fresh = {k: v for k, v in info.items() if v[0] >= first}
+    if len(fresh) < len(info):
+        write_json(state / "info.json", fresh)
+    (state / "item-check.json").unlink(missing_ok=True)      # left over from a one-time test
 
 
 def names_from_file():
@@ -203,50 +208,93 @@ def look_up_names(state, wanted, token, today, seconds=120):
     write_json(state / "names.json", saved)
 
 
-def check_item_info(state, seen, token, seconds=600, per_second=40):
-    """One time: which items with a price does Blizzard's item list describe, and how fully?
+def item_lines(data):
+    """What the game shows about an item, as short lines in our own order.
 
-    Blizzard allows 100 requests a second and 36,000 an hour. This stays well below both.
+    The first letter says how a line looks: w normal, g green (what it does), q quote.
+    A tab splits a line into a left and a right half.
     """
-    path = state / "item-check.json"
-    if path.exists():
-        return
-    known = names_from_file()
-    items = sorted(seen)[:15000]
-    random.Random(7).shuffle(items)         # the samples are then a fair mix
+    p = data.get("preview_item") or {}
+
+    def text(v):
+        while isinstance(v, dict):
+            v = v.get("display_string") or v.get("display") or v.get("name") or v.get("description")
+        v = re.sub(r"\|c[0-9a-fA-F]{8}|\|r", "", v if isinstance(v, str) else "")
+        return re.sub(r"\s+", " ", v.replace("(1 Sec Cooldown)", "")).strip()
+
+    def pair(a, b):
+        return "\t".join(dict.fromkeys(x for x in (text(a), text(b)) if x))
+
+    weapon, need = p.get("weapon") or {}, p.get("requirements") or {}
+    worn = data.get("is_equippable")            # the game shows levels and slots for gear only
+    slot = p.get("inventory_type") if worn else None
+    level = f"Item Level {data['level']}" if worn and data.get("level") else ""
+    stats = p.get("stats") or []
+    kind = None if p.get("is_subclass_hidden") else p.get("item_subclass")
+    if text(kind) in ("Miscellaneous", "Other", "Junk", "Consumable"):
+        kind = None
+    lines = ["w" + text(level), "w" + text(p.get("binding")), "w" + text(p.get("unique_equipped")),
+             "w" + (pair(slot, kind) if slot else ""),
+             "w" + pair(weapon.get("damage"), weapon.get("attack_speed")), "w" + text(weapon.get("dps")),
+             "w" + text(p.get("armor")), "w" + text(p.get("shield_block")), "w" + text(p.get("container_slots"))]
+    lines += [("g" if s.get("is_equip_bonus") else "w") + text(s.get("display")) for s in stats if not s.get("is_negated")]
+    lines += ["w" + text(p.get("durability"))]
+    lines += ["w" + text(v) for v in need.values()]
+    lines += ["g" + text(s.get("description")) for s in p.get("spells") or []]
+    lines += ["w" + text(p.get("charges")), "w" + text(p.get("item_starts_quest")), "w" + text(p.get("crafting_reagent"))]
+    note = text(p.get("description") or data.get("description"))
+    if note and not any(note in line for line in lines):
+        lines += ["q" + note]
+    out = []
+    for line in lines:
+        if len(line) > 1 and line not in out:
+            out.append(line)
+    return out
+
+
+def load_info(state):
+    path = state / "info.json"
+    return json.loads(path.read_text("utf-8")) if path.exists() else {}
+
+
+def look_up_info(state, wanted, token, today, most=1500, seconds=120, per_second=40):
+    """Ask Blizzard what the game shows about every item with a price: {item: [day asked, lines]}.
+
+    New items come first. Items Blizzard didn't have are asked again once a day, and the rest after
+    20 days, well before anything is 30 days old. No run asks about more than `most` items, so none
+    gets slow. Blizzard allows 100 requests a second and 36,000 an hour.
+    """
+    saved = load_info(state)
+    again = (today - dt.timedelta(days=20)).isoformat()
+
+    def due(item):
+        old = saved.get(str(item))
+        return old is None or old[0] < (again if old[1] else today.isoformat())
+
+    items = sorted(filter(due, wanted), key=lambda i: (saved.get(str(i), ("",))[0], i))[:most]
     start, errors = time.monotonic(), []
 
     def ask(numbered):
         n, item = numbered
         time.sleep(max(0, start + n / per_second - time.monotonic()))
         if len(errors) >= 20 or time.monotonic() - start > seconds:
-            return item, "skipped", None
+            return item, None
         try:
-            return item, "found", api(f"/data/wow/item/{item}", "static", token, locale="en_US")
+            return item, item_lines(api(f"/data/wow/item/{item}", "static", token, locale="en_US"))
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                return item, "missing", None
+                return item, []
             errors.append(e.code)
-        except Exception:
-            errors.append(0)
-        return item, "error", None
+        except Exception as e:
+            errors.append(e)
+        return item, None
 
-    out = {"source": "Blizzard Entertainment, Battle.net API", "items": len(items), "found": 0, "missing": 0, "error": 0, "skipped": 0,
-           "fields": {}, "details": {}, "missing_names": [], "samples": []}
     with ThreadPoolExecutor(12) as pool:
-        for item, result, data in pool.map(ask, enumerate(items)):
-            out[result] += 1
-            if result == "missing" and item in known:
-                out["missing_names"].append(known[item][0])
-            if result != "found":
-                continue
-            for key, part in (("fields", data), ("details", data.get("preview_item") or {})):
-                for name in part:
-                    out[key][name] = out[key].get(name, 0) + 1
-            if len(out["samples"]) < 60:
-                out["samples"].append(data)
-    write_json(path, out)
-    print(f"Item check: {out['found']} of {len(items)} described, {out['missing']} missing, {out['error']} errors, {out['skipped']} skipped")
+        for item, lines in pool.map(ask, enumerate(items)):
+            if lines is not None:
+                saved[str(item)] = [today.isoformat(), lines]
+    write_json(state / "info.json", saved)
+    print(f"Item info: {sum(1 for v in saved.values() if v[1])} items described, asked about {len(items)}")
 
 
 def skip(state, why):
@@ -288,9 +336,9 @@ def download(state):
         return skip(state, "No prices could be downloaded this hour.")
     look_up_names(state, seen, token, now.date())
     try:
-        check_item_info(state, seen, token)
-    except Exception as e:
-        print(f"Item check skipped ({e})")
+        look_up_info(state, seen, token, now.date())
+    except Exception as e:              # the prices matter more
+        print(f"::warning::No new item info this hour ({e}).")
     write_atomic(state / "updated.txt", lambda f: f.write(str(int(now.timestamp())).encode()))
     output("ready", "true")
 
@@ -379,7 +427,7 @@ def read_house(state, ruleset, faction, today):
     return [p.stem for p in files], ids[keep], cube[keep]
 
 
-def house_page(ruleset, faction, history, names, shown, today):
+def house_page(ruleset, faction, history, names, info, shown, today):
     days, ids, cube = history
     daily, hours_seen = nan_mean(cube, 2)               # items x days
     usual = np.nanmedian(daily, axis=1)
@@ -419,7 +467,7 @@ def house_page(ruleset, faction, history, names, shown, today):
         while p and p[-1] is None:
             p.pop()
         rows.append([name, int(round(usual[i])), int(n_days[i]), vendor, day,
-                     [rnd(x) for x in d_all[0][i]] if day is not None else None, tim, rnd(change[i]), p, rarity])
+                     [rnd(x) for x in d_all[0][i]] if day is not None else None, tim, rnd(change[i]), p, rarity, info.get(str(ids[i]))])
         if len(top) < 8 and gain[i] > 0:
             top.append([name, int(round(usual[i])), day, tim, int(round(gain[i])), rarity])
 
@@ -460,25 +508,28 @@ def page(state, site):
     shown = [(today - dt.timedelta(days=n)).isoformat() for n in range(SHOWN_DAYS)]
     names = {int(k): (v[1], v[2], v[3] if len(v) > 3 else None) for k, v in load_looked_up(state).items() if v[1]}
     names.update(names_from_file())
+    info = {k: v[1] for k, v in load_info(state).items() if v[1]}
     houses, pages = [], []
     for ruleset in RULESETS:
         for faction in FACTIONS:
             history = read_house(state, ruleset, faction, today)
             if history is None or len(history[1]) == 0:
                 continue
-            summary, rows = house_page(ruleset, faction, history, names, shown, today)
+            summary, rows = house_page(ruleset, faction, history, names, info, shown, today)
             houses.append({"page": f"{ruleset}-{faction}.html".lower(), **summary})
             pages.append(rows)
 
     if site.exists():
         shutil.rmtree(site)
     shutil.copytree(HERE / "page", site, ignore=shutil.ignore_patterns("house.html"))
-    if (state / "item-check.json").exists():
-        shutil.copy(state / "item-check.json", site / "item-check.json")
     template = (HERE / "page" / "house.html").read_text("utf-8")
     top = [h.pop("top") for h in houses]
     for house, best, rows in zip(houses, top, pages):
-        prices = {"updated": updated, "shown": shown, "houses": houses, "page": house["page"], "top": best, "rows": rows}
+        # Many items share lines such as "Binds when equipped", so each line is written once.
+        lines = {}
+        for row in rows:
+            row[10] = [lines.setdefault(x, len(lines)) for x in row[10]] if row[10] else None
+        prices = {"updated": updated, "shown": shown, "houses": houses, "page": house["page"], "top": best, "lines": list(lines), "rows": rows}
         text = json.dumps(prices, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
         (site / house["page"]).write_text(template.replace("__PRICES__", text), "utf-8")
     links = "\n".join(f'    <li><a href="{h["page"]}">{h["ruleset"]} {h["faction"]}</a></li>' for h in houses)
