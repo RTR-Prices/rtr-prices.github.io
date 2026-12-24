@@ -32,7 +32,7 @@ ZONE = ZoneInfo("America/New_York")
 KEEP_DAYS = 29       # today counts as one of them, so nothing gets older than 29 days
 RARITY = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4, "LEGENDARY": 5}
 NAME_DAYS = 25       # looked-up names are refreshed before they are 30 days old
-SHOWN_DAYS = 21      # days on the Prices by day tab
+SHOWN_DAYS = KEEP_DAYS      # days of prices written into each page
 FACTIONS = ["Alliance", "Horde", "Blackwater"]
 # ruleset -> (ruleset id, auction house ids in the order of FACTIONS)
 RULESETS = {
