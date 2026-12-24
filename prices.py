@@ -13,6 +13,7 @@ Copyright (c) 2026 Goldwhisperer. All Rights Reserved.
 import base64
 import csv
 import datetime as dt
+import hashlib
 import json
 import os
 import shutil
@@ -429,6 +430,13 @@ def page(state, site):
     links = "\n".join(f'    <li><a href="{h["page"]}">{h["ruleset"]} {h["faction"]}</a></li>' for h in houses)
     front = site / "index.html"
     front.write_text(front.read_text("utf-8").replace("__LINKS__", links or "    <li>There are no prices right now. Please come back later.</li>"), "utf-8")
+    # Browsers keep app.js and style.css for a while. A new address after every change
+    # makes them fetch the new file, so a new page never runs with an old script.
+    for name in ("app.js", "style.css"):
+        version = hashlib.sha256((site / name).read_bytes()).hexdigest()[:8]
+        for file in site.glob("*.html"):
+            text = file.read_text("utf-8")
+            file.write_text(text.replace(f'="{name}"', f'="{name}?v={version}"'), "utf-8")
     print(f"Page built: {len(houses)} auction houses, {sum(map(len, pages))} rows")
 
 
