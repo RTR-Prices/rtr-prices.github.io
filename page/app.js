@@ -246,12 +246,12 @@ function table(id, heads, rows) {
 // The items whose price rose the most, out of those that rose steadily.
 function rising() {
   const head = el('h2', null, 'Top 25 trending up'), days = house().days;
-  if (!anyTrend) return [head, el('p', { class: 'note' }, `Trends need about 12 days of prices. We have ${days} so far.`)];
+  if (!anyTrend) return [head, el('p', { class: 'note' }, `Trends need two weeks of prices. We have ${days} so far.`)];
   const pick = el('select', { 'aria-label': 'Profession' }, ['All items', ...Object.keys(PROFESSIONS)].map(p => el('option', { value: p, selected: S.job === p ? '' : null }, p === 'All items' ? p : p + ' materials')));
   const list = el('div');
   const fill = () => {
     const only = PROFESSIONS[S.job] ? materialsFor(S.job) : null;
-    const found = O.rows.filter(r => r[1] >= 10 && TREND.get(r)?.steady === 1 && (!only || only.has(r[0]))).sort(byTrend(1)).slice(0, 25);
+    const found = O.rows.filter(r => r[1] >= 10 && TREND.get(r)?.clear === 1 && (!only || only.has(r[0]))).sort(byTrend(1)).slice(0, 25);
     const some = S.all25 ? found : found.slice(0, 10);
     const price = r => money(r[8].find(v => v != null));
     const up = r => span('sell', pct(TREND.get(r).change));
@@ -259,7 +259,7 @@ function rising() {
     const out = [phone.matches
       ? el('div', { class: 'cards' }, some.map((r, i) => card(r, [
         el('div', { class: 'top' }, item('span', r[0], r[9], `${i + 1}. ${r[0]}`), el('span', null, price(r))), el('div', { class: 'sub' }, span('muted', 'Up from last week'), sparkline(r[8], 90, 22), up(r))])))
-      : table('rising', ['', 'Item', 'Latest price', 'Last two weeks', 'Week\u00a0vs last\u00a0week'], some.map((r, i) => el('tr', null, el('td', null, String(i + 1)), linked('td', r), el('td', { class: 'money' }, price(r)), el('td', null, sparkline(r[8])), el('td', null, up(r)))))];
+      : table('rising', ['', 'Item', 'Latest price', 'Last two weeks'], some.map((r, i) => el('tr', null, el('td', null, String(i + 1)), linked('td', r), el('td', { class: 'money' }, price(r)), lineCell(r))))];
     if (found.length > some.length) {
       const more = el('button', { type: 'button', class: 'more' }, `Show all ${found.length}`);
       more.addEventListener('click', () => { S.all25 = true; fill(); });
@@ -338,16 +338,22 @@ function timing(d, t) {
 }
 
 // ---- the two item lists ------------------------------------------------------
-// A trend compares the last seven days with the seven before. It needs 5 days of prices
-// in each, and only counts as steady when nearly every day of one week beats the other.
+// The change over the line shown: the newer half of the days against the older half, so
+// with two weeks of prices it's the last seven days against the seven before.
+// null = not enough prices. Jumpy = odd listings swing the price too much for a fair percent.
+// Clear changes, once there are two weeks: nearly every newer day beats the older ones.
+const HALF = Math.min(7, DAYS >> 1);
 function trend(r) {
-  const now = r[8].slice(0, 7).filter(v => v != null), old = r[8].slice(7, 14).filter(v => v != null);
-  if (now.length < 5 || old.length < 5) return null;
-  // The middle price of each week, so one silly listing doesn't make a trend.
+  const need = Math.ceil(HALF * 0.7), all = r[8].slice(0, 14), some = a => a.filter(v => v != null);
+  const now = some(all.slice(0, HALF)), old = some(all.slice(Math.min(DAYS, 14) - HALF));
+  if (!HALF || r[1] < 10 || now.length < need || old.length < need) return null;
+  // The middle price of each half, so one silly listing doesn't make a trend.
   const middle = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const far = (a, b) => Math.max(a, b) > 2 * Math.min(a, b), odd = a => a.filter(v => far(v, middle(a))).length > a.length / 4;
   const change = middle(now) / middle(old) - 1;
+  if (HALF < 3 ? some(all).some((v, i, a) => i && far(v, a[i - 1])) : odd(now) || odd(old)) return { change, jumpy: true, clear: 0 };
   const higher = now.flatMap(a => old.map(b => a > b ? 1 : a < b ? 0 : 0.5)), share = higher.reduce((x, y) => x + y, 0) / higher.length;
-  return { change, steady: change >= 0.05 && share >= 0.96 ? 1 : change <= -0.05 && share <= 0.04 ? -1 : 0 };
+  return { change, clear: HALF < 7 ? 0 : change >= 0.05 && share >= 0.96 ? 1 : change <= -0.05 && share <= 0.04 ? -1 : 0 };
 }
 // Materials by kind, and the professions that gather or use them.
 const MATERIALS = {
@@ -628,14 +634,14 @@ const MENUS = {
 };
 const SURE_TEXT = 'Strong or fair shows how reliable that day or time has been.';
 const TREND = new Map(O.rows.map(r => [r, trend(r)]));
-const anyTrend = O.rows.some(r => TREND.get(r));
+const anyChange = O.rows.some(r => TREND.get(r)), anyTrend = anyChange && HALF === 7;
 const byName = (a, b) => a[0].localeCompare(b[0]);
 // Items without a price today go last, whichever way the list is sorted.
 const byToday = way => (a, b) => (a[8][0] == null) - (b[8][0] == null) || way * (a[8][0] - b[8][0]) || byName(a, b);
-// Steady trends first, the biggest change on top. Then everything else.
+// The biggest change first. Items without a fair percent go last.
 const byTrend = way => (a, b) => {
-  const x = TREND.get(a), y = TREND.get(b), rank = t => !t ? 2 : t.steady === way ? 0 : 1;
-  return rank(x) - rank(y) || (x && y ? way * (y.change - x.change) : 0) || byName(a, b);
+  const x = TREND.get(a), y = TREND.get(b), none = t => !t ? 2 : t.jumpy ? 1 : 0;
+  return none(x) - none(y) || (x && y && !x.jumpy ? way * (y.change - x.change) : 0) || byName(a, b);
 };
 const SORTS = {
   high: (a, b) => b[1] - a[1], low: (a, b) => a[1] - b[1], name: byName, nameback: (a, b) => byName(b, a),
@@ -647,7 +653,7 @@ function drawList() {
   const box = $(S.tab), tab = S.tab, menu = MENUS[tab];
   const q = el('input', { type: 'search', placeholder: menu ? menu[4] : 'Find an item...', 'aria-label': 'Find an item', value: S.q });
   const opts = { high: 'Highest price', low: 'Lowest price',
-    ...(tab !== 'best' ? { today: 'Highest today', todaylow: 'Lowest today', ...(anyTrend ? { up: 'Trending up', down: 'Trending down' } : {}) } : {}), name: 'Name A to Z', nameback: 'Name Z to A' };
+    ...(tab !== 'best' ? { today: 'Highest today', todaylow: 'Lowest today', ...(anyChange ? { up: 'Biggest increase', down: 'Biggest drop' } : {}) } : {}), name: 'Name A to Z', nameback: 'Name Z to A' };
   if (!opts[S.sort]) S.sort = 'high';
   const sort = el('select', { 'aria-label': 'Sort by' }, Object.entries(opts).map(([k, v]) => el('option', { value: k, selected: S.sort === k ? '' : null }, v)));
   const kind = menu ? el('select', { 'aria-label': menu[1] }, menu[2].map(([k, name]) => el('option', { value: k, selected: S[menu[0]] === k ? '' : null }, name))) : '';
@@ -684,9 +690,9 @@ function drawList() {
   else {
     notes.push(el('p', { class: 'muted', style: 'margin-top: 14px' }, 'The average lowest price for each day.' + (phone.matches ? '' : ' Click a heading to sort.')));
     notes.push(anyTrend ? el('p', { class: 'muted' }, 'Rising or falling means the price has clearly changed since last week.')
-      : el('p', { class: 'note' }, `Trends need about 12 days of prices. We have ${days} so far.`));
+      : el('p', { class: 'note' }, `Trends need two weeks of prices. We have ${days} so far.`));
   }
-  box.replaceChildren(...notes, el('div', { class: 'tools' }, q, kind, sort, count), el('p', { class: 'hint' }, (phone.matches ? 'Tap' : 'Click') + ' an item to see its price history.'), O.rows.some(r => RARITY[r[9]]) ? el('p', { class: 'key' }, 'Item rarity: ', RARITY.map((name, i) => span('name q' + i, name))) : '', list);
+  box.replaceChildren(...notes, el('div', { class: 'tools' }, q, kind, sort, count), el('p', { class: 'hint' }, (phone.matches ? 'Tap' : 'Click') + ' an item to see its price history.' + (anyChange && tab !== 'best' ? ' The % compares newer days with older ones.' : '')), O.rows.some(r => RARITY[r[9]]) ? el('p', { class: 'key' }, 'Item rarity: ', RARITY.map((name, i) => span('name q' + i, name))) : '', list);
   fill();
 }
 // For gatherers and crafters: today's price, where it's heading, and when it's highest.
@@ -698,10 +704,10 @@ function sellList(some) {
     el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, today(r))),
     el('div', { class: 'sub' }, span('muted', 'Usually ' + money(r[1])), sparkline(r[8], 90, 22), trendText(r)),
     anyDay || anyHour ? el('div', { class: 'pair' }, anyDay ? el('div', null, el('small', null, 'Highest price day'), sell(r[4], day)) : null, anyHour ? el('div', null, el('small', null, 'Highest price time'), sell(r[6], hourName)) : null) : null])));
-  const heads = [['Item', 'name', 'nameback'], ['Today', 'today', 'todaylow'], ['Usual price', 'high', 'low'], ...(line ? ['Last two weeks'] : []), ...(anyTrend ? [['Week\u00a0vs last\u00a0week', 'up', 'down']] : []),
+  const heads = [['Item', 'name', 'nameback'], ['Today', 'today', 'todaylow'], ['Usual price', 'high', 'low'], ...(line ? [LINE_HEAD] : []),
     ...(anyDay ? ['Highest price day'] : []), ...(anyHour ? ['Highest price time'] : [])];
-  const t = table(null, heads, some.map(r => el('tr', null, linked('td', r), el('td', { class: 'money' }, today(r)), el('td', { class: 'money' }, money(r[1])), line ? el('td', null, sparkline(r[8])) : null,
-    anyTrend ? el('td', null, trendText(r)) : null, anyDay ? el('td', null, sell(r[4], day)) : null, anyHour ? el('td', null, sell(r[6], hourName)) : null)));
+  const t = table(null, heads, some.map(r => el('tr', null, linked('td', r), el('td', { class: 'money' }, today(r)), el('td', { class: 'money' }, money(r[1])), line ? lineCell(r) : null,
+    anyDay ? el('td', null, sell(r[4], day)) : null, anyHour ? el('td', null, sell(r[6], hourName)) : null)));
   t.classList.add('list');
   return t;
 }
@@ -723,10 +729,15 @@ function bestList(some, rows) {
   t.classList.add('list');
   return t;
 }
+// The line with its percent, in one cell.
+const lineCell = r => el('td', null, el('div', { class: 'line' }, sparkline(r[8]) || el('span'), trendText(r) || el('span')));
+const LINE_HEAD = anyChange ? ['Last two weeks', 'up', 'down'] : 'Last two weeks';
 function trendText(r) {
   const t = TREND.get(r);
   if (!t) return null;
-  return t.steady ? el('span', null, span(t.steady > 0 ? 'sell' : 'down', pct(t.change)), el('span', { class: 'sure' }, t.steady > 0 ? 'rising' : 'falling')) : span('wait', pct(t.change));
+  if (t.jumpy) return span('wait', 'jumpy');
+  const way = +t.change.toFixed(2);
+  return el('span', null, way ? span(way > 0 ? 'sell' : 'down', pct(t.change)) : pct(t.change), t.clear ? el('span', { class: 'sure' }, t.clear > 0 ? 'rising' : 'falling') : null);
 }
 function dayList(some, rows) {
   const shown = O.shown.slice(0, Math.min(21, DAYS));
@@ -734,10 +745,10 @@ function dayList(some, rows) {
     el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, r[8][0] == null ? span('wait', 'none today') : money(r[8][0]))),
       el('div', { class: 'sub' }, span('muted', 'Usually ' + money(r[1])), sparkline(r[8], 90, 22), trendText(r))],
     [el('div', { class: 'dl' }, shown.flatMap((d, i) => r[8][i] == null ? [] : [el('span', null, dayName(d, { weekday: 'short' })), el('span', null, money(r[8][i]))]))])));
-  const line = rows.some(r => r[8].length > 1), change = anyTrend;
-  const heads = [['Item', 'name', 'nameback'], ['Usual price', 'high', 'low'], ...(line ? ['Last two weeks'] : []), ...(change ? [['Week\u00a0vs last\u00a0week', 'up', 'down']] : []), ...shown.map((d, i) => i ? dayName(d, { weekday: 'short' }) : ['Today', 'today', 'todaylow'])];
+  const line = rows.some(r => r[8].length > 1);
+  const heads = [['Item', 'name', 'nameback'], ['Usual price', 'high', 'low'], ...(line ? [LINE_HEAD] : []), ...shown.map((d, i) => i ? dayName(d, { weekday: 'short' }) : ['Today', 'today', 'todaylow'])];
   const t = table(null, heads, some.map(r => el('tr', null, linked('td', r), el('td', { class: 'money' }, money(r[1])),
-    line ? el('td', null, sparkline(r[8])) : null, change ? el('td', null, trendText(r)) : null, shown.map((_, i) => el('td', { class: 'money' }, money(r[8][i]))))));
+    line ? lineCell(r) : null, shown.map((_, i) => el('td', { class: 'money' }, money(r[8][i]))))));
   t.classList.add('list');
   return t;
 }

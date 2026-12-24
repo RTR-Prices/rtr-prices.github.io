@@ -94,6 +94,7 @@ td.money { text-align: right; }
 .tools input { font-size: 16px; }
 .more { display: block; margin: 14px auto; padding: 10px 26px; color: var(--accent); font-weight: 700; }
 .spark { color: var(--accent); display: block; margin: auto; }
+.line { display: grid; grid-template-columns: 130px 104px; gap: 10px; align-items: center; justify-content: center; text-align: left; }
 
 /* One item's price history */
 .open { background: none; border: 0; padding: 0; color: inherit; font-weight: inherit; text-align: left; user-select: text; }
