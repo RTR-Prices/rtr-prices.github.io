@@ -6,7 +6,7 @@ const COLOR = { Alliance: '#4f8fe0', Horde: '#e0605a', Blackwater: '#1fa588' };
 const TABS = ['overview', 'gather', 'craft', 'best', 'days'];
 const STEP = 60;
 const phone = matchMedia('(max-width: 760px)');
-const S = { tab: 'overview', ruleset: '', faction: '', q: '', sort: 'high', n: STEP, job: 'All items', all25: false, kind: 'all', craft: 'all' };
+const S = { tab: 'overview', ruleset: '', faction: '', q: '', sort: 'high', n: STEP, job: 'All items', all25: false, kind: 'all', craft: 'all', skill: '' };
 // Everything this page shows is written into the page itself.
 const O = JSON.parse(document.getElementById('prices').textContent);
 
@@ -72,7 +72,7 @@ function choose(ruleset, faction, tab = S.tab) {
   const here = O.houses.filter(h => h.ruleset === ruleset);
   const pick = here.find(h => h.faction === faction) || here[0] || O.houses[0];
   if (pick.page === O.page) return;
-  try { localStorage.setItem('rtr-page', pick.page); sessionStorage.setItem('rtr-find', S.q); sessionStorage.setItem('rtr-sort', S.sort); sessionStorage.setItem('rtr-kind', S.kind); sessionStorage.setItem('rtr-craft', S.craft); } catch { /* private mode */ }
+  try { localStorage.setItem('rtr-page', pick.page); sessionStorage.setItem('rtr-find', S.q); sessionStorage.setItem('rtr-sort', S.sort); sessionStorage.setItem('rtr-kind', S.kind); sessionStorage.setItem('rtr-craft', S.craft); sessionStorage.setItem('rtr-skill', S.skill); } catch { /* private mode */ }
   location.href = pick.page + '#tab-is-' + tab;
 }
 function openTab(tab, focus) {
@@ -181,6 +181,18 @@ function facts(r) {
   return [['Today', r[8][0] == null ? span('wait', 'none today') : money(r[8][0])], ['Usual price', money(r[1])],
     ...(p.length > 1 ? [['Lowest seen', on(by[0])], ['Highest seen', on(by.at(-1))]] : [])];
 }
+// The skill a crafted item needs and what its recipe costs here, when a recipe for it has been sold here.
+function learn(r) {
+  const c = RECIPES.get(r[0]);
+  return c ? [...(c.skill ? [['Skill needed', `${c.job} ${c.skill}`]] : []), ['Recipe price', recipePrice(c)]] : [];
+}
+// Plain links to the item's and its recipe's own pages, which can show where they come from.
+function wowhead(r) {
+  const to = (row, text) => row?.[11] ? el('a', { href: 'https://www.wowhead.com/forever/item=' + row[11], target: '_blank', rel: 'noopener noreferrer' }, text) : null;
+  const links = [to(r, 'Item on Wowhead'), to(RECIPES.get(r[0])?.row, 'Recipe on Wowhead')].filter(Boolean);
+  return links.length ? el('p', { class: 'links' }, links) : null;
+}
+const recipePrice = c => c.row[8][0] == null ? span('wait', 'none today') : money(c.row[8][0]);
 // What the game shows about the item, from Blizzard's item list. Empty when Blizzard has nothing on it.
 function gameInfo(r) {
   const lines = (r[10] || []).map(i => O.lines[i]);
@@ -203,9 +215,10 @@ function openItem(r) {
   const close = el('button', { type: 'button', class: 'close', 'aria-label': 'Close' }, '\u00d7');
   close.addEventListener('click', () => $('item').close());
   const list = facts(r), sell = (a, name) => el('span', null, span('sell', name(a[0])), badge(a[4]));
+  list.push(...learn(r));
   if (r[4]) list.push(['Highest price day', sell(r[4], i => DAY[i])]);
   if (r[6]) list.push(['Highest price time', sell(r[6], hourName)]);
-  $('item').replaceChildren(el('div', { class: 'top' }, item('h2', r[0], r[9]), close), el('div', { class: 'about' }, gameInfo(r) || el('p', { class: 'muted' }, 'No item details available.'), pairs(list)), itemChart(r));
+  $('item').replaceChildren(el('div', { class: 'top' }, item('h2', r[0], r[9]), close), el('div', { class: 'about' }, gameInfo(r) || el('p', { class: 'muted' }, 'No item details available.'), pairs(list)), wowhead(r) || '', itemChart(r));
   $('item').showModal();
 }
 function peek(ev, r) {
@@ -225,7 +238,7 @@ function linked(tag, r) {
 // On a phone: tap a card to open it, with the chart inside.
 function card(r, head, inside = []) {
   const body = el('div', { class: 'more-in' }), c = el('details', { class: 'card' }, el('summary', null, head), body);
-  c.addEventListener('toggle', () => { if (c.open && !body.firstChild) body.append(...[gameInfo(r)].filter(Boolean), pairs(facts(r).slice(2)), itemChart(r), ...inside.filter(Boolean)); });
+  c.addEventListener('toggle', () => { if (c.open && !body.firstChild) body.append(...[gameInfo(r)].filter(Boolean), pairs([...facts(r).slice(2), ...learn(r)]), wowhead(r) || '', itemChart(r), ...inside.filter(Boolean)); });
   return c;
 }
 
@@ -630,10 +643,22 @@ const CRAFTED = {
     Timbermaw | Wizardweave Leggings | Wizardweave Robe | Wizardweave Turban | Woolen Bag | Woolen Boots | Woolen Cape | Woolen Reagent Bag`,
 };
 const craftedBy = p => new Set([...CRAFTED[p].split('|').map(n => n.trim()), ...(p === 'Enchanting' ? namesOf('dust') : [])]);
+// Crafted item: its recipe's row, and the skill from the recipe's own "Requires Leatherworking (135)" line.
+const RECIPES = new Map();
+for (const row of O.rows) {
+  const name = /^(?:Pattern|Plans|Recipe|Schematic|Formula|Manual): (.+)/.exec(row[0])?.[1];
+  if (!name) continue;
+  const need = (row[10] || []).map(i => /^wRequires ([A-Z][A-Za-z ]+) \((\d+)\)$/.exec(O.lines[i])).find(m => m && CRAFTED[m[1]]);
+  const old = RECIPES.get(name), now = { row, job: need?.[1], skill: need ? +need[2] : 0 }, cost = c => c.row[8][0] ?? Infinity;
+  if (!old || cost(now) < cost(old)) RECIPES.set(name, now);      // two recipes for one item: the cheaper one
+}
 function crafted(p) {
   const names = p === 'all' ? new Set(Object.keys(CRAFTED).flatMap(k => [...craftedBy(k)])) : craftedBy(p);
-  return r => names.has(r[0]);
+  return r => names.has(r[0]) || (c => c?.job && (p === 'all' || c.job === p))(RECIPES.get(r[0]));
 }
+const skillOf = r => RECIPES.get(r[0])?.skill || 0, recipeCost = r => RECIPES.get(r[0])?.row[8][0] ?? 0;
+// Lowest or highest first. Items without a number go last either way.
+const byNumber = (get, way) => (a, b) => !get(a) - !get(b) || way * (get(a) - get(b)) || byName(a, b);
 // "potions" finds potions, and "bags" finds bags.
 const plain = (name, word) => { const n = name.toLowerCase(); return n.includes(word) || word.length > 3 && /[^s]s$/.test(word) && n.includes(word.slice(0, -1)); };
 // The two tabs with a profession menu: [what S remembers, its label, choices, which rows, search box hint].
@@ -654,23 +679,28 @@ const byTrend = way => (a, b) => {
 };
 const SORTS = {
   high: (a, b) => b[1] - a[1], low: (a, b) => a[1] - b[1], name: byName, nameback: (a, b) => byName(b, a),
+  skill: byNumber(skillOf, 1), skillback: byNumber(skillOf, -1), recipe: byNumber(recipeCost, 1), recipeback: byNumber(recipeCost, -1),
   today: byToday(-1), todaylow: byToday(1), up: byTrend(1), down: byTrend(-1),
 };
 let sortBy = () => {};
-// A row: [name, usual, days, vendor, day timing, weekdays, hour timing, week change, prices newest first, rarity, game info lines]
+// A row: [name, usual, days, vendor, day timing, weekdays, hour timing, week change, prices newest first, rarity, game info lines, item number]
 function drawList() {
   const box = $(S.tab), tab = S.tab, menu = MENUS[tab];
   const q = el('input', { type: 'search', placeholder: menu ? menu[4] : 'Find an item...', 'aria-label': 'Find an item', value: S.q });
   const opts = { high: 'Highest price', low: 'Lowest price',
-    ...(tab !== 'best' ? { today: 'Highest today', todaylow: 'Lowest today', ...(anyChange ? { up: 'Biggest increase', down: 'Biggest drop' } : {}) } : {}), name: 'Name A to Z', nameback: 'Name Z to A' };
+    ...(anyChange ? { up: 'Trending up', down: 'Trending down' } : {}),
+    ...(tab !== 'best' ? { today: 'Highest today', todaylow: 'Lowest today' } : {}), name: 'Name A to Z', nameback: 'Name Z to A',
+    ...(tab === 'craft' ? { skill: 'Lowest skill', skillback: 'Highest skill', recipe: 'Lowest recipe price', recipeback: 'Highest recipe price' } : {}) };
   if (!opts[S.sort]) S.sort = 'high';
   const sort = el('select', { 'aria-label': 'Sort by' }, Object.entries(opts).map(([k, v]) => el('option', { value: k, selected: S.sort === k ? '' : null }, v)));
   const kind = menu ? el('select', { 'aria-label': menu[1] }, menu[2].map(([k, name]) => el('option', { value: k, selected: S[menu[0]] === k ? '' : null }, name))) : '';
+  const skill = tab === 'craft' ? el('input', { type: 'number', class: 'skill', min: '1', max: '300', inputmode: 'numeric', placeholder: 'Your skill level', 'aria-label': 'Your skill level', value: S.skill }) : '';
   const count = span('muted', ''), list = el('div');
   let rows = menu ? O.rows.filter(menu[3](S[menu[0]])) : O.rows;
   const fill = () => {
     const words = S.q.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = rows.filter(r => words.every(w => tab === 'gather' ? gatherMatch(r[0], w) : plain(r[0], w)));
+    const most = tab === 'craft' ? +S.skill : 0;
+    const found = rows.filter(r => (!most || skillOf(r) && skillOf(r) <= most) && words.every(w => tab === 'gather' ? gatherMatch(r[0], w) : plain(r[0], w)));
     found.sort(SORTS[S.sort]);
     if (tab === 'gather' && S.sort === 'name') found.sort((a, b) => /^\d/.test(a[0]) - /^\d/.test(b[0]));   // trophy fish last
     count.textContent = found.length === 1 ? '1 item' : found.length.toLocaleString('en-US') + ' items';
@@ -683,6 +713,7 @@ function drawList() {
     list.replaceChildren(...out);
   };
   q.addEventListener('input', () => { S.q = q.value; S.n = STEP; fill(); });
+  if (skill) skill.addEventListener('input', () => { S.skill = skill.value; S.n = STEP; fill(); });
   if (kind) kind.addEventListener('change', () => { S[menu[0]] = kind.value; S.n = STEP; rows = O.rows.filter(menu[3](kind.value)); fill(); });
   sortBy = (key, first) => {
     S.sort = key; S.n = STEP; sort.value = key;
@@ -701,7 +732,7 @@ function drawList() {
     notes.push(anyTrend ? el('p', { class: 'muted' }, 'Rising or falling means the price has clearly changed since last week.')
       : el('p', { class: 'note' }, `Trends need two weeks of prices. We have ${days} so far.`));
   }
-  box.replaceChildren(...notes, el('div', { class: 'tools' }, q, kind, sort, count), el('p', { class: 'hint' }, (phone.matches ? 'Tap' : 'Click') + ' an item to see its price history.' + (anyChange && tab !== 'best' ? ' The % compares newer days with older ones.' : '')), O.rows.some(r => RARITY[r[9]]) ? el('p', { class: 'key' }, 'Item rarity: ', RARITY.map((name, i) => span('name q' + i, name))) : '', list);
+  box.replaceChildren(...notes, el('div', { class: 'tools' }, q, kind, skill, sort, count), tab === 'craft' ? el('p', { class: 'hint' }, 'Skill and recipe price come from recipes sold at this auction house. Enter your skill level to show only items at or below it.') : '', el('p', { class: 'hint' }, (phone.matches ? 'Tap' : 'Click') + ' an item to see its price history.' + (anyChange ? ' The % compares newer days with older ones.' : '')), O.rows.some(r => RARITY[r[9]]) ? el('p', { class: 'key' }, 'Item rarity: ', RARITY.map((name, i) => span('name q' + i, name))) : '', list);
   fill();
 }
 // For gatherers and crafters: today's price, where it's heading, and when it's highest.
@@ -709,30 +740,33 @@ function sellList(some) {
   const anyDay = O.rows.some(r => r[4] !== null), anyHour = O.rows.some(r => r[6] !== null), line = O.rows.some(r => r[8].length > 1);
   const sell = (a, name) => a ? el('span', null, span('sell', `${name(a[0])} ${pct(a[1])}`), badge(a[4])) : unclear(a);
   const today = r => r[8][0] == null ? span('wait', 'none today') : money(r[8][0]), day = i => DAY[i];
+  const craft = S.tab === 'craft', cost = r => RECIPES.has(r[0]) ? recipePrice(RECIPES.get(r[0])) : '';
   if (phone.matches) return el('div', { class: 'cards' }, some.map(r => card(r, [
     el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, today(r))),
     el('div', { class: 'sub' }, span('muted', 'Usually ' + money(r[1])), sparkline(r[8], 90, 22), trendText(r)),
+    craft && RECIPES.has(r[0]) ? el('div', { class: 'sub' }, span('muted', skillOf(r) ? 'Skill ' + skillOf(r) : ''), el('span', null, span('muted', 'Recipe '), cost(r))) : null,
     anyDay || anyHour ? el('div', { class: 'pair' }, anyDay ? el('div', null, el('small', null, 'Highest price day'), sell(r[4], day)) : null, anyHour ? el('div', null, el('small', null, 'Highest price time'), sell(r[6], hourName)) : null) : null])));
-  const heads = [['Item', 'name', 'nameback'], ['Today', 'today', 'todaylow'], ['Usual price', 'high', 'low'], ...(line ? [LINE_HEAD] : []),
+  const heads = [['Item', 'name', 'nameback'], ['Today', 'today', 'todaylow'], ['Usual price', 'high', 'low'], ...(line ? [LINE_HEAD] : []), ...(craft ? [['Skill', 'skill', 'skillback'], ['Recipe price', 'recipe', 'recipeback']] : []),
     ...(anyDay ? ['Highest price day'] : []), ...(anyHour ? ['Highest price time'] : [])];
   const t = table(null, heads, some.map(r => el('tr', null, linked('td', r), el('td', { class: 'money' }, today(r)), el('td', { class: 'money' }, money(r[1])), line ? lineCell(r) : null,
+    craft ? [el('td', null, skillOf(r) ? String(skillOf(r)) : ''), el('td', { class: 'money' }, cost(r))] : null,
     anyDay ? el('td', null, sell(r[4], day)) : null, anyHour ? el('td', null, sell(r[6], hourName)) : null)));
   t.classList.add('list');
   return t;
 }
 function bestList(some, rows) {
-  const anyDay = rows.some(r => r[4] !== null), anyHour = rows.some(r => r[6] !== null);
+  const anyDay = rows.some(r => r[4] !== null), anyHour = rows.some(r => r[6] !== null), line = rows.some(r => r[8].length > 1);
   if (phone.matches) return el('div', { class: 'cards' }, some.map(r => {
-    const top = [el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, money(r[1]))), anyDay || anyHour ? timing(r[4], r[6]) : null];
+    const top = [el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, money(r[1]))), line ? el('div', { class: 'sub' }, span('muted', 'Last two weeks'), sparkline(r[8], 90, 22), trendText(r)) : null, anyDay || anyHour ? timing(r[4], r[6]) : null];
     return card(r, top, [r[5] ? el('div', { class: 'wk' }, r[5].map((v, i) => el('div', { style: r[4] ? heat(v) : null }, el('small', null, DAY[i].slice(0, 3)), v == null ? '-' : pct(v)))) : null,
       el('p', null, `Vendor pays ${r[3] ? money(r[3]) : 'nothing'}. ${r[2]} ${r[2] === 1 ? 'day' : 'days'} of prices.`)]);
   }));
-  const heads = [['Item', 'name', 'nameback'], ['Usual price', 'high', 'low']];
+  const heads = [['Item', 'name', 'nameback'], ['Usual price', 'high', 'low'], ...(line ? [LINE_HEAD] : [])];
   if (anyDay) heads.push('Highest price day', 'Lowest price day');
   if (anyHour) heads.push('Highest price time', 'Lowest price time');
   if (anyDay) heads.push(...DAY.map(d => d.slice(0, 3)));
   heads.push('Vendor pays', 'Days of prices');
-  const t = table(null, heads, some.map(r => el('tr', null, linked('td', r), el('td', { class: 'money' }, money(r[1])), timingCells(r[4], r[6], anyDay, anyHour),
+  const t = table(null, heads, some.map(r => el('tr', null, linked('td', r), el('td', { class: 'money' }, money(r[1])), line ? lineCell(r) : null, timingCells(r[4], r[6], anyDay, anyHour),
     anyDay ? DAY.map((_, i) => el('td', { style: r[4] ? heat(r[5][i]) : null }, r[5] && r[5][i] != null ? pct(r[5][i]) : '')) : null,
     el('td', { class: 'money' }, r[3] ? money(r[3]) : ''), el('td', null, String(r[2])))));
   t.classList.add('list');
@@ -774,7 +808,7 @@ $('note-ok').addEventListener('click', () => { $('note').hidden = true; });
 
 const here = O.houses.find(h => h.page === O.page);
 S.ruleset = here.ruleset; S.faction = here.faction;
-try { localStorage.setItem('rtr-page', O.page); S.q = sessionStorage.getItem('rtr-find') || ''; sessionStorage.removeItem('rtr-find'); S.sort = sessionStorage.getItem('rtr-sort') || S.sort; sessionStorage.removeItem('rtr-sort'); S.kind = sessionStorage.getItem('rtr-kind') || S.kind; sessionStorage.removeItem('rtr-kind'); S.craft = sessionStorage.getItem('rtr-craft') || S.craft; sessionStorage.removeItem('rtr-craft'); } catch { /* private mode */ }
+try { localStorage.setItem('rtr-page', O.page); S.q = sessionStorage.getItem('rtr-find') || ''; sessionStorage.removeItem('rtr-find'); S.sort = sessionStorage.getItem('rtr-sort') || S.sort; sessionStorage.removeItem('rtr-sort'); S.kind = sessionStorage.getItem('rtr-kind') || S.kind; sessionStorage.removeItem('rtr-kind'); S.craft = sessionStorage.getItem('rtr-craft') || S.craft; sessionStorage.removeItem('rtr-craft'); S.skill = sessionStorage.getItem('rtr-skill') || ''; sessionStorage.removeItem('rtr-skill'); } catch { /* private mode */ }
 showUpdated(); setInterval(showUpdated, 60000);
 choices();
 $('bar').hidden = false;

@@ -92,6 +92,7 @@ td.money { text-align: right; }
 .tools input { flex: 1 1 220px; max-width: 380px; }
 .tools input, .tools select, .more { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; min-height: 42px; }
 .tools input { font-size: 16px; }
+.tools .skill { flex: 0 1 150px; }
 .more { display: block; margin: 14px auto; padding: 10px 26px; color: var(--accent); font-weight: 700; }
 .spark { color: var(--accent); display: block; margin: auto; }
 .line { display: grid; grid-template-columns: 130px 104px; gap: 10px; align-items: center; justify-content: center; text-align: left; }
@@ -151,3 +152,5 @@ footer { margin-top: 34px; padding-bottom: 30px; color: var(--muted); font-size:
   .pick button { padding: 8px 13px; min-height: 40px; }
   .chart { padding: 12px 10px; }
 }
+.links { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 10px 0; }
+.links a { padding: 4px 0; }
