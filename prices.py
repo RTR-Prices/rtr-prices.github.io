@@ -467,7 +467,7 @@ def house_page(ruleset, faction, history, names, info, shown, today):
         while p and p[-1] is None:
             p.pop()
         rows.append([name, int(round(usual[i])), int(n_days[i]), vendor, day,
-                     [rnd(x) for x in d_all[0][i]] if day is not None else None, tim, rnd(change[i]), p, rarity, info.get(str(ids[i]))])
+                     [rnd(x) for x in d_all[0][i]] if day is not None else None, tim, rnd(change[i]), p, rarity, info.get(str(ids[i])), int(ids[i])])
         if len(top) < 8 and gain[i] > 0:
             top.append([name, int(round(usual[i])), day, tim, int(round(gain[i])), rarity])
 
