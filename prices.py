@@ -457,6 +457,14 @@ def house_page(ruleset, faction, history, names, info, shown, today):
     (new, new_n), (old, old_n) = nan_mean(prices[:, :7], 1), nan_mean(prices[:, 7:14], 1)
     change = np.where((new_n >= 3) & (old_n >= 3), new / old - 1, np.nan)
 
+    # The latest price, and the one from the update before it if that was at most two hours earlier.
+    hourly = cube.reshape(len(ids), -1)                  # every hour, oldest first
+    seen = np.flatnonzero(np.isfinite(hourly).any(axis=0))
+    day_no = [dt.date.fromisoformat(d).toordinal() for d in days]
+    clock = [day_no[s // 24] * 24 + s % 24 for s in seen]
+    latest = hourly[:, seen[-1]]
+    before = hourly[:, seen[-2]] if len(seen) > 1 and clock[-1] - clock[-2] <= 2 else np.full(len(ids), np.nan)
+
     rows, top = [], []
     for i in np.lexsort((-usual, -gain)):
         name, vendor, rarity = names.get(int(ids[i]), ("", 0, None))
@@ -467,7 +475,8 @@ def house_page(ruleset, faction, history, names, info, shown, today):
         while p and p[-1] is None:
             p.pop()
         rows.append([name, int(round(usual[i])), int(n_days[i]), vendor, day,
-                     [rnd(x) for x in d_all[0][i]] if day is not None else None, tim, rnd(change[i]), p, rarity, info.get(str(ids[i])), int(ids[i])])
+                     [rnd(x) for x in d_all[0][i]] if day is not None else None, tim, rnd(change[i]), p, rarity, info.get(str(ids[i])), int(ids[i]),
+                     *[None if np.isnan(x) else int(round(x)) for x in (latest[i], before[i])]])
         if len(top) < 8 and gain[i] > 0:
             top.append([name, int(round(usual[i])), day, tim, int(round(gain[i])), rarity])
 
