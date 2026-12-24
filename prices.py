@@ -30,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 REGION = "us"
 ZONE = ZoneInfo("America/New_York")
 KEEP_DAYS = 29       # today counts as one of them, so nothing gets older than 29 days
+RARITY = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4, "LEGENDARY": 5}
 NAME_DAYS = 25       # looked-up names are refreshed before they are 30 days old
 SHOWN_DAYS = 21      # days on the Prices by day tab
 FACTIONS = ["Alliance", "Horde", "Blackwater"]
@@ -162,8 +163,8 @@ def delete_old(state, today):
 def names_from_file():
     out = {}
     with open(HERE / "names.csv", encoding="utf-8", newline="") as f:
-        for item, name, vendor in csv.reader(f):
-            out[int(item)] = (name, int(vendor))
+        for item, name, vendor, rarity in csv.reader(f):
+            out[int(item)] = (name, int(vendor), int(rarity))
     return out
 
 
@@ -173,23 +174,25 @@ def load_looked_up(state):
 
 
 def look_up_names(state, wanted, token, today, seconds=120):
-    """Ask Blizzard's item list for names we don't have. Entries expire after NAME_DAYS."""
+    """Ask Blizzard's item list for names and rarities we don't have. Entries expire after NAME_DAYS."""
     saved = load_looked_up(state)
     known = names_from_file()
     stop = time.monotonic() + seconds
     errors = 0
-    for item in sorted(wanted):
-        if item in known or str(item) in saved:
+    # Items with no name yet come first, then names saved before rarity was kept.
+    for item in sorted(wanted, key=lambda i: (str(i) in saved, i)):
+        if item in known or len(saved.get(str(item), ())) > 3:
             continue
         if time.monotonic() > stop or errors >= 3:
             break
         try:
             data = api(f"/data/wow/item/{item}", "static", token, locale="en_US")
-            saved[str(item)] = [today.isoformat(), data.get("name") or "", data.get("sell_price") or 0]
+            saved[str(item)] = [today.isoformat(), data.get("name") or "", data.get("sell_price") or 0,
+                                RARITY.get((data.get("quality") or {}).get("type"))]
             errors = 0
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                saved[str(item)] = [today.isoformat(), "", 0]
+                saved[str(item)] = saved.get(str(item), [today.isoformat(), "", 0])[:3] + [None]
             else:
                 errors += 1
         except Exception:
@@ -355,7 +358,7 @@ def house_page(ruleset, faction, history, names, shown, today):
 
     rows, top = [], []
     for i in np.lexsort((-usual, -gain)):
-        name, vendor = names.get(int(ids[i]), ("", 0))
+        name, vendor, rarity = names.get(int(ids[i]), ("", 0, None))
         if not name:            # an item shows up once its real name is known
             continue
         day, tim = timing(*d_all, i), timing(*h_all, i)
@@ -363,9 +366,9 @@ def house_page(ruleset, faction, history, names, shown, today):
         while p and p[-1] is None:
             p.pop()
         rows.append([name, int(round(usual[i])), int(n_days[i]), vendor, day,
-                     [rnd(x) for x in d_all[0][i]] if day is not None else None, tim, rnd(change[i]), p])
+                     [rnd(x) for x in d_all[0][i]] if day is not None else None, tim, rnd(change[i]), p, rarity])
         if len(top) < 8 and gain[i] > 0:
-            top.append([name, int(round(usual[i])), day, tim, int(round(gain[i]))])
+            top.append([name, int(round(usual[i])), day, tim, int(round(gain[i])), rarity])
 
     # Whole-market numbers.
     level = {}
@@ -402,7 +405,7 @@ def page(state, site):
     updated = int((state / "updated.txt").read_text())
     today = dt.datetime.now(ZONE).date()
     shown = [(today - dt.timedelta(days=n)).isoformat() for n in range(SHOWN_DAYS)]
-    names = {int(k): (v[1], v[2]) for k, v in load_looked_up(state).items() if v[1]}
+    names = {int(k): (v[1], v[2], v[3] if len(v) > 3 else None) for k, v in load_looked_up(state).items() if v[1]}
     names.update(names_from_file())
     houses, pages = [], []
     for ruleset in RULESETS:
