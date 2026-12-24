@@ -23,12 +23,16 @@
   </div>
   <nav role="tablist" aria-label="Pages">
     <button role="tab" id="tab-overview" aria-controls="overview">Overview</button>
-    <button role="tab" id="tab-best" aria-controls="best">Best days &amp; times</button>
+    <button role="tab" id="tab-gather" aria-controls="gather">Gathering</button>
+    <button role="tab" id="tab-craft" aria-controls="craft">Professions</button>
+    <button role="tab" id="tab-best" aria-controls="best">Days &amp; times</button>
     <button role="tab" id="tab-days" aria-controls="days">Prices by day</button>
   </nav>
 </div>
 <main>
   <section id="overview" role="tabpanel" aria-labelledby="tab-overview" hidden></section>
+  <section id="gather" role="tabpanel" aria-labelledby="tab-gather" hidden></section>
+  <section id="craft" role="tabpanel" aria-labelledby="tab-craft" hidden></section>
   <section id="best" role="tabpanel" aria-labelledby="tab-best" hidden></section>
   <section id="days" role="tabpanel" aria-labelledby="tab-days" hidden></section>
 </main>
@@ -39,6 +43,7 @@
   <p>Page design and code &copy; 2026 Goldwhisperer. <a href="terms.html">Terms</a> &middot; <a href="privacy.html">Privacy</a></p>
 </footer>
 <div id="tip" role="status" hidden></div>
+<dialog id="item" aria-label="Price history"></dialog>
 <div id="note" role="status" hidden>
   <p><b>That's a lot of prices!</b> They're here for your own use while you play. Our terms ask you not to republish or sell them, or feed them into other tools. <a href="terms.html">See the terms</a></p>
   <button type="button" id="note-ok">Got it</button>
