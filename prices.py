@@ -16,12 +16,14 @@ import datetime as dt
 import hashlib
 import json
 import os
+import random
 import shutil
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -201,6 +203,52 @@ def look_up_names(state, wanted, token, today, seconds=120):
     write_json(state / "names.json", saved)
 
 
+def check_item_info(state, seen, token, seconds=600, per_second=40):
+    """One time: which items with a price does Blizzard's item list describe, and how fully?
+
+    Blizzard allows 100 requests a second and 36,000 an hour. This stays well below both.
+    """
+    path = state / "item-check.json"
+    if path.exists():
+        return
+    known = names_from_file()
+    items = sorted(seen)[:15000]
+    random.Random(7).shuffle(items)         # the samples are then a fair mix
+    start, errors = time.monotonic(), []
+
+    def ask(numbered):
+        n, item = numbered
+        time.sleep(max(0, start + n / per_second - time.monotonic()))
+        if len(errors) >= 20 or time.monotonic() - start > seconds:
+            return item, "skipped", None
+        try:
+            return item, "found", api(f"/data/wow/item/{item}", "static", token, locale="en_US")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return item, "missing", None
+            errors.append(e.code)
+        except Exception:
+            errors.append(0)
+        return item, "error", None
+
+    out = {"source": "Blizzard Entertainment, Battle.net API", "items": len(items), "found": 0, "missing": 0, "error": 0, "skipped": 0,
+           "fields": {}, "details": {}, "missing_names": [], "samples": []}
+    with ThreadPoolExecutor(12) as pool:
+        for item, result, data in pool.map(ask, enumerate(items)):
+            out[result] += 1
+            if result == "missing" and item in known:
+                out["missing_names"].append(known[item][0])
+            if result != "found":
+                continue
+            for key, part in (("fields", data), ("details", data.get("preview_item") or {})):
+                for name in part:
+                    out[key][name] = out[key].get(name, 0) + 1
+            if len(out["samples"]) < 60:
+                out["samples"].append(data)
+    write_json(path, out)
+    print(f"Item check: {out['found']} of {len(items)} described, {out['missing']} missing, {out['error']} errors, {out['skipped']} skipped")
+
+
 def skip(state, why):
     """A hiccup on Blizzard's side: keep the prices we have and try again next hour."""
     print(f"::warning::{why} Trying again next hour.")
@@ -239,6 +287,10 @@ def download(state):
     if not good:
         return skip(state, "No prices could be downloaded this hour.")
     look_up_names(state, seen, token, now.date())
+    try:
+        check_item_info(state, seen, token)
+    except Exception as e:
+        print(f"Item check skipped ({e})")
     write_atomic(state / "updated.txt", lambda f: f.write(str(int(now.timestamp())).encode()))
     output("ready", "true")
 
@@ -421,6 +473,8 @@ def page(state, site):
     if site.exists():
         shutil.rmtree(site)
     shutil.copytree(HERE / "page", site, ignore=shutil.ignore_patterns("house.html"))
+    if (state / "item-check.json").exists():
+        shutil.copy(state / "item-check.json", site / "item-check.json")
     template = (HERE / "page" / "house.html").read_text("utf-8")
     top = [h.pop("top") for h in houses]
     for house, best, rows in zip(houses, top, pages):
