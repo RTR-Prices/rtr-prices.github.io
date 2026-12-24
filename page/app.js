@@ -181,6 +181,15 @@ function facts(r) {
   return [['Today', r[8][0] == null ? span('wait', 'none today') : money(r[8][0])], ['Usual price', money(r[1])],
     ...(p.length > 1 ? [['Lowest seen', on(by[0])], ['Highest seen', on(by.at(-1))]] : [])];
 }
+// What the game shows about the item, from Blizzard's item list. Empty when Blizzard has nothing on it.
+function gameInfo(r) {
+  const lines = (r[10] || []).map(i => O.lines[i]);
+  if (!lines.length) return null;
+  return el('div', { class: 'game' }, lines.map(t => {
+    const [left, right] = t.slice(1).split('\t');
+    return el('div', { class: 'l' + t[0] }, el('span', null, left), right ? el('span', null, right) : null);
+  }));
+}
 function itemChart(r) {
   const vals = [...Array(DAYS)].map((_, i) => r[8][i] ?? null).reverse();
   if (vals.filter(v => v != null).length < 2) return el('p', { class: 'muted' }, 'The chart needs at least two days of prices for this item.');
@@ -196,13 +205,13 @@ function openItem(r) {
   const list = facts(r), sell = (a, name) => el('span', null, span('sell', name(a[0])), badge(a[4]));
   if (r[4]) list.push(['Highest price day', sell(r[4], i => DAY[i])]);
   if (r[6]) list.push(['Highest price time', sell(r[6], hourName)]);
-  $('item').replaceChildren(el('div', { class: 'top' }, item('h2', r[0], r[9]), close), pairs(list), itemChart(r));
+  $('item').replaceChildren(el('div', { class: 'top' }, item('h2', r[0], r[9]), close), el('div', { class: 'about' }, gameInfo(r) || el('p', { class: 'muted' }, 'No item details available.'), pairs(list)), itemChart(r));
   $('item').showModal();
 }
 function peek(ev, r) {
   const small = sparkline(r[8], 230, 70, DAYS);
-  $('tip').replaceChildren(item('b', r[0], r[9]), ...(RARITY[r[9]] ? [span('when', RARITY[r[9]])] : []), small || '',
-    ...facts(r).map(([a, b]) => el('div', { class: 'fact' }, span('muted', a), b)));
+  $('tip').replaceChildren(item('b', r[0], r[9]), ...(RARITY[r[9]] ? [span('when', RARITY[r[9]])] : []), gameInfo(r) || '', small || '',
+    ...facts(r).slice(0, 2).map(([a, b]) => el('div', { class: 'fact' }, span('muted', a), b)));
   place(ev);
 }
 let soon = 0;
@@ -216,7 +225,7 @@ function linked(tag, r) {
 // On a phone: tap a card to open it, with the chart inside.
 function card(r, head, inside = []) {
   const body = el('div', { class: 'more-in' }), c = el('details', { class: 'card' }, el('summary', null, head), body);
-  c.addEventListener('toggle', () => { if (c.open && !body.firstChild) body.append(pairs(facts(r).slice(2)), itemChart(r), ...inside.filter(Boolean)); });
+  c.addEventListener('toggle', () => { if (c.open && !body.firstChild) body.append(...[gameInfo(r)].filter(Boolean), pairs(facts(r).slice(2)), itemChart(r), ...inside.filter(Boolean)); });
   return c;
 }
 
@@ -648,7 +657,7 @@ const SORTS = {
   today: byToday(-1), todaylow: byToday(1), up: byTrend(1), down: byTrend(-1),
 };
 let sortBy = () => {};
-// A row: [name, usual, days, vendor, day timing, weekdays, hour timing, week change, prices newest first]
+// A row: [name, usual, days, vendor, day timing, weekdays, hour timing, week change, prices newest first, rarity, game info lines]
 function drawList() {
   const box = $(S.tab), tab = S.tab, menu = MENUS[tab];
   const q = el('input', { type: 'search', placeholder: menu ? menu[4] : 'Find an item...', 'aria-label': 'Find an item', value: S.q });

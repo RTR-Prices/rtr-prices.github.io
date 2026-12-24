@@ -111,6 +111,17 @@ td.money { text-align: right; }
 #tip .fact { display: flex; justify-content: space-between; gap: 14px; }
 .more-in .chart { margin: 10px 0; }
 
+/* What the game shows about an item */
+.game { font-size: 14px; line-height: 1.4; color: var(--strong); max-width: 340px; }
+.game div { display: flex; justify-content: space-between; gap: 16px; }
+.game .lg { color: var(--sell); }
+.game .lq { color: var(--muted); font-style: italic; }
+#item .about { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 6px 0 14px; }
+#item .about .game { flex: 1 1 230px; }
+#item .about .pair { flex: 1 1 280px; margin: 0; align-content: start; }
+.more-in .game { margin-bottom: 10px; }
+#tip .game { margin: 6px 0; font-size: 13px; }
+
 /* Phone cards */
 .cards { display: grid; gap: 8px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
