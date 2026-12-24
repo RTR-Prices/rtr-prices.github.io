@@ -6,7 +6,7 @@ const COLOR = { Alliance: '#4f8fe0', Horde: '#e0605a', Blackwater: '#1fa588' };
 const TABS = ['overview', 'best', 'days'];
 const STEP = 60;
 const phone = matchMedia('(max-width: 760px)');
-const S = { tab: 'overview', ruleset: '', faction: '', q: '', sort: 'gain', n: STEP };
+const S = { tab: 'overview', ruleset: '', faction: '', q: '', sort: 'gain', n: STEP, job: 'All items', all25: false };
 // Everything this page shows is written into the page itself.
 const O = JSON.parse(document.getElementById('prices').textContent);
 
@@ -38,6 +38,12 @@ function heat(x) {
   return `background: rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t))})`;
 }
 function span(cls, text) { return el('span', { class: cls }, text); }
+// Item names wear the color of their rarity. The mouse-over says it in words.
+const RARITY = ['Poor', 'Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'];
+function item(tag, name, rarity, text = name) {
+  const known = RARITY[rarity];
+  return el(tag, { class: 'name' + (known ? ' q' + rarity : ''), title: known }, text);
+}
 const wait = () => span('wait', 'more days needed');
 // What visitors read; page addresses and saved prices keep the short name.
 const label = ruleset => ruleset === 'Normal' ? 'Normal (PvE)' : ruleset;
@@ -66,7 +72,7 @@ function choose(ruleset, faction, tab = S.tab) {
   const here = O.houses.filter(h => h.ruleset === ruleset);
   const pick = here.find(h => h.faction === faction) || here[0] || O.houses[0];
   if (pick.page === O.page) return;
-  try { localStorage.setItem('rtr-page', pick.page); sessionStorage.setItem('rtr-find', S.q); } catch { /* private mode */ }
+  try { localStorage.setItem('rtr-page', pick.page); sessionStorage.setItem('rtr-find', S.q); sessionStorage.setItem('rtr-sort', S.sort); } catch { /* private mode */ }
   location.href = pick.page + '#tab-is-' + tab;
 }
 function openTab(tab, focus) {
@@ -169,8 +175,45 @@ function marketText(m) {
   if (m < -0.01) return span('buy', 'cheaper ' + pct(m));
   return 'steady';
 }
+// A heading is plain text, or [text, first sort, second sort] for one that sorts the list.
+function heading(h) {
+  if (!Array.isArray(h)) return el('th', { scope: 'col' }, h);
+  const [text, first, second] = h, on = S.sort === first || S.sort === second;
+  const up = ['name', 'low', 'todaylow', 'down'].includes(S.sort);
+  const b = el('button', { type: 'button', class: 'sort' }, text, el('span', { class: 'arrow', 'aria-hidden': 'true' }, on ? (up ? '\u25b2' : '\u25bc') : '\u2195'));
+  b.addEventListener('click', () => sortBy(S.sort === first ? second : first, first));
+  return el('th', { scope: 'col', 'aria-sort': on ? (up ? 'ascending' : 'descending') : 'none' }, b);
+}
 function table(id, heads, rows) {
-  return el('div', { class: 'scroll' }, el('table', { id }, el('thead', null, el('tr', null, heads.map(h => el('th', { scope: 'col' }, h)))), el('tbody', null, rows)));
+  return el('div', { class: 'scroll' }, el('table', { id }, el('thead', null, el('tr', null, heads.map(heading))), el('tbody', null, rows)));
+}
+// The items whose price rose the most, out of those that rose steadily.
+function rising() {
+  const head = el('h2', null, 'Top 25 trending up'), days = house().days;
+  if (!anyTrend) return [head, el('p', { class: 'note' }, `Trends show up after about 12 days of prices. ${days} ${days === 1 ? 'day' : 'days'} so far.`)];
+  const pick = el('select', { 'aria-label': 'Profession' }, ['All items', ...Object.keys(PROFESSIONS)].map(p => el('option', { value: p, selected: S.job === p ? '' : null }, p === 'All items' ? p : p + ' materials')));
+  const list = el('div');
+  const fill = () => {
+    const only = PROFESSIONS[S.job] ? materialsFor(S.job) : null;
+    const found = O.rows.filter(r => r[1] >= 10 && TREND.get(r)?.steady === 1 && (!only || only.has(r[0]))).sort(byTrend(1)).slice(0, 25);
+    const some = S.all25 ? found : found.slice(0, 10);
+    const price = r => money(r[8].find(v => v != null));
+    const up = r => span('sell', pct(TREND.get(r).change));
+    if (!found.length) { list.replaceChildren(el('p', { class: 'note' }, 'Nothing here is rising steadily right now.')); return; }
+    const out = [phone.matches
+      ? el('div', { class: 'cards' }, some.map((r, i) => el('div', { class: 'card' }, el('div', { style: 'padding: 11px 13px' },
+        el('div', { class: 'top' }, item('span', r[0], r[9], `${i + 1}. ${r[0]}`), el('span', null, price(r))), el('div', { class: 'sub' }, span('muted', 'Up from last week'), sparkline(r[8], 90, 22), up(r))))))
+      : table('rising', ['', 'Item', 'Latest price', 'Last two weeks', 'Week\u00a0vs last\u00a0week'], some.map((r, i) => el('tr', null, el('td', null, String(i + 1)), item('td', r[0], r[9]), el('td', { class: 'money' }, price(r)), el('td', null, sparkline(r[8])), el('td', null, up(r)))))];
+    if (found.length > some.length) {
+      const more = el('button', { type: 'button', class: 'more' }, `Show all ${found.length}`);
+      more.addEventListener('click', () => { S.all25 = true; fill(); });
+      out.push(more);
+    }
+    list.replaceChildren(...out);
+  };
+  pick.addEventListener('change', () => { S.job = pick.value; S.all25 = false; fill(); });
+  fill();
+  return [head, el('p', { class: 'muted' }, 'Prices clearly above last week, not just one odd day. A rise can stop at any time.'), el('div', { class: 'tools' }, pick), list];
 }
 function drawOverview() {
   const box = $('overview'), mine = O.houses.filter(h => h.ruleset === S.ruleset), out = [];
@@ -207,6 +250,8 @@ function drawOverview() {
     })));
   }
 
+  out.push(...rising());
+
   // Charts sit two by two; a last one on its own gets the full width.
   const charts = [], keys = [...new Set(mine.flatMap(h => Object.keys(h.level)))].sort();
   if (keys.length >= 2) charts.push(['line', `Market prices compared with usual: ${label(S.ruleset)}`, keys.map(k => dayName(k)), mine.map(h => ({ name: h.faction, vals: keys.map(k => h.level[k] ?? null) })), pct, null]);
@@ -222,10 +267,10 @@ function drawOverview() {
   const top = O.top;
   if (top.length) {
     out.push(el('h2', null, `Where timing pays the most: ${label(S.ruleset)} ${S.faction}`));
-    if (phone.matches) out.push(el('div', { class: 'cards' }, top.map(([name, usual, d, t, gain]) => el('div', { class: 'card' }, el('div', { style: 'padding: 11px 13px' },
-      el('div', { class: 'top' }, span('name', name), span('sell', '+' + money(gain))), el('p', { class: 'muted' }, 'Usually ' + money(usual)), timing(d, t))))));
-    else out.push(table('top', ['Item', 'Usual price', 'Best day to sell', 'Cheapest day to buy', 'Best time to sell', 'Cheapest time to buy', 'Extra per sale'], top.map(([name, usual, d, t, gain]) =>
-      el('tr', null, el('td', { class: 'name' }, name), el('td', { class: 'money' }, money(usual)), timingCells(d, t, true, true), el('td', { class: 'money' }, money(gain))))));
+    if (phone.matches) out.push(el('div', { class: 'cards' }, top.map(([name, usual, d, t, gain, rarity]) => el('div', { class: 'card' }, el('div', { style: 'padding: 11px 13px' },
+      el('div', { class: 'top' }, item('span', name, rarity), span('sell', '+' + money(gain))), el('p', { class: 'muted' }, 'Usually ' + money(usual)), timing(d, t))))));
+    else out.push(table('top', ['Item', 'Usual price', 'Best day to sell', 'Cheapest day to buy', 'Best time to sell', 'Cheapest time to buy', 'Extra per sale'], top.map(([name, usual, d, t, gain, rarity]) =>
+      el('tr', null, item('td', name, rarity), el('td', { class: 'money' }, money(usual)), timingCells(d, t, true, true), el('td', { class: 'money' }, money(gain))))));
   }
   box.replaceChildren(...out);
 }
@@ -245,20 +290,84 @@ function timing(d, t) {
 }
 
 // ---- the two item lists ------------------------------------------------------
+// A trend compares the last seven days with the seven before. It needs 5 days of prices
+// in each, and only counts as steady when nearly every day of one week beats the other.
+function trend(r) {
+  const now = r[8].slice(0, 7).filter(v => v != null), old = r[8].slice(7, 14).filter(v => v != null);
+  if (now.length < 5 || old.length < 5) return null;
+  // The middle price of each week, so one silly listing doesn't make a trend.
+  const middle = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const change = middle(now) / middle(old) - 1;
+  const higher = now.flatMap(a => old.map(b => a > b ? 1 : a < b ? 0 : 0.5)), share = higher.reduce((x, y) => x + y, 0) / higher.length;
+  return { change, steady: change >= 0.05 && share >= 0.96 ? 1 : change <= -0.05 && share <= 0.04 ? -1 : 0 };
+}
+// Materials by kind, and the professions that gather or use them.
+const MATERIALS = {
+  herbs: `Peacebloom, Silverleaf, Earthroot, Mageroyal, Swiftthistle, Briarthorn, Stranglekelp, Bruiseweed, Wild Steelbloom, Grave Moss, Kingsblood,
+    Liferoot, Fadeleaf, Goldthorn, Khadgar's Whisker, Wintersbite, Firebloom, Purple Lotus, Arthas' Tears, Sungrass, Blindweed, Ghost Mushroom,
+    Gromsblood, Golden Sansam, Dreamfoil, Mountain Silversage, Plaguebloom, Icecap, Black Lotus`,
+  ore: `Copper Ore, Tin Ore, Silver Ore, Iron Ore, Gold Ore, Mithril Ore, Truesilver Ore, Thorium Ore, Dark Iron Ore, Rough Stone, Coarse Stone,
+    Heavy Stone, Solid Stone, Dense Stone`,
+  bars: `Copper Bar, Tin Bar, Bronze Bar, Silver Bar, Iron Bar, Steel Bar, Gold Bar, Mithril Bar, Truesilver Bar, Thorium Bar, Dark Iron Bar`,
+  gems: `Tigerseye, Malachite, Shadowgem, Moss Agate, Lesser Moonstone, Jade, Citrine, Aquamarine, Star Ruby, Blue Sapphire, Large Opal,
+    Azerothian Diamond, Huge Emerald, Arcane Crystal`,
+  leather: `Ruined Leather Scraps, Light Leather, Medium Leather, Heavy Leather, Thick Leather, Rugged Leather, Light Hide, Medium Hide, Heavy Hide,
+    Thick Hide, Rugged Hide, Turtle Scale, Scorpid Scale, Heavy Scorpid Scale, Devilsaur Leather, Warbear Leather, Chimera Leather, Frostsaber Leather,
+    Black Whelp Scale, Red Whelp Scale, Green Whelp Scale`,
+  cloth: `Linen Cloth, Wool Cloth, Silk Cloth, Mageweave Cloth, Runecloth, Felcloth, Mooncloth`,
+  tailoring: `Bolt of Linen Cloth, Bolt of Woolen Cloth, Bolt of Silk Cloth, Bolt of Mageweave, Bolt of Runecloth, Spider's Silk, Thick Spider's Silk,
+    Shadow Silk, Ironweb Spider Silk`,
+  dust: `Strange Dust, Soul Dust, Vision Dust, Dream Dust, Illusion Dust, Lesser Magic Essence, Greater Magic Essence, Lesser Astral Essence,
+    Greater Astral Essence, Lesser Mystic Essence, Greater Mystic Essence, Lesser Nether Essence, Greater Nether Essence, Lesser Eternal Essence,
+    Greater Eternal Essence, Small Glimmering Shard, Large Glimmering Shard, Small Glowing Shard, Large Glowing Shard, Small Radiant Shard,
+    Large Radiant Shard, Small Brilliant Shard, Large Brilliant Shard, Nexus Crystal`,
+  elements: `Elemental Air, Elemental Earth, Elemental Fire, Elemental Water, Essence of Air, Essence of Earth, Essence of Fire, Essence of Water,
+    Essence of Undeath, Living Essence`,
+  powder: `Rough Blasting Powder, Coarse Blasting Powder, Heavy Blasting Powder, Solid Blasting Powder, Dense Blasting Powder`,
+  fish: `Raw Brilliant Smallfish, Raw Slitherskin Mackerel, Raw Longjaw Mud Snapper, Raw Bristle Whisker Catfish, Raw Mithril Head Trout, Raw Redgill,
+    Raw Rockscale Cod, Raw Spotted Yellowtail, Raw Glossy Mightfish, Raw Nightfin Snapper, Raw Plated Armorfish, Raw Sunscale Salmon,
+    Raw Whitescale Salmon, Raw Winter Squid, Raw Sagefish, Raw Greater Sagefish, Raw Rainbow Fin Albacore, Raw Spinefin Halibut, Large Raw Mightfish`,
+  oilfish: `Oily Blackmouth, Firefin Snapper, Stonescale Eel`,
+  meat: `Bear Meat, Big Bear Meat, Chunk of Boar Meat, Clam Meat, Tangy Clam Meat, Zesty Clam Meat, Coyote Meat, Crawler Meat, Crocolisk Meat,
+    Tender Crocolisk Meat, Tender Crab Meat, Giant Egg, Small Egg, Raptor Egg, Heavy Kodo Meat, Kodo Meat, Lean Wolf Flank, Stringy Wolf Meat, Tender Wolf Meat,
+    Lion Meat, Mystery Meat, Red Wolf Meat, Sandworm Meat, Stag Meat, Strider Meat, Stringy Vulture Meat, Tiger Meat, Turtle Meat, White Spider Meat,
+    Boar Ribs, Crag Boar Rib, Haunch of Meat, Giant Clam Meat, Goretusk Liver, Goretusk Snout`,
+};
+const PROFESSIONS = {
+  Alchemy: 'herbs oilfish elements', Blacksmithing: 'ore bars gems elements', Cooking: 'fish meat', Enchanting: 'dust elements', Engineering: 'ore bars gems powder',
+  'First Aid': 'cloth', Fishing: 'fish oilfish', Herbalism: 'herbs', Leatherworking: 'leather', Mining: 'ore bars gems', Skinning: 'leather', Tailoring: 'cloth tailoring',
+};
+const materialsFor = p => new Set(PROFESSIONS[p].split(' ').flatMap(k => MATERIALS[k].split(',').map(n => n.trim())));
+const TREND = new Map(O.rows.map(r => [r, trend(r)]));
+const anyTrend = O.rows.some(r => TREND.get(r));
+const byName = (a, b) => a[0].localeCompare(b[0]);
+// Items without a price today go last, whichever way the list is sorted.
+const byToday = way => (a, b) => (a[8][0] == null) - (b[8][0] == null) || way * (a[8][0] - b[8][0]) || byName(a, b);
+// Steady trends first, the biggest change on top. Then everything else.
+const byTrend = way => (a, b) => {
+  const x = TREND.get(a), y = TREND.get(b), rank = t => !t ? 2 : t.steady === way ? 0 : 1;
+  return rank(x) - rank(y) || (x && y ? way * (y.change - x.change) : 0) || byName(a, b);
+};
+const SORTS = {
+  gain: null,             // the order the rows come in
+  high: (a, b) => b[1] - a[1], low: (a, b) => a[1] - b[1], name: byName, nameback: (a, b) => byName(b, a),
+  today: byToday(-1), todaylow: byToday(1), up: byTrend(1), down: byTrend(-1),
+};
+let sortBy = () => {};
 // A row: [name, usual, days, vendor, day timing, weekdays, hour timing, week change, prices newest first]
 function drawList() {
   const box = $(S.tab), tab = S.tab;
   const q = el('input', { type: 'search', placeholder: 'Find an item...', 'aria-label': 'Find an item', value: S.q });
   const timed = O.rows.some(r => r[4] || r[6]);
-  const opts = { ...(timed ? { gain: 'Timing pays most' } : {}), high: 'Highest price', low: 'Lowest price', name: 'Name' };
-  const sort = el('select', { 'aria-label': 'Sort by' }, Object.entries(opts).map(([k, v]) => el('option', { value: k, selected: (opts[S.sort] ? S.sort : 'name') === k ? '' : null }, v)));
+  const opts = { ...(timed ? { gain: 'Timing pays most' } : {}), high: 'Highest price', low: 'Lowest price',
+    ...(tab === 'days' ? { today: 'Highest today', todaylow: 'Lowest today', ...(anyTrend ? { up: 'Trending up', down: 'Trending down' } : {}) } : {}), name: 'Name A to Z', nameback: 'Name Z to A' };
+  if (!opts[S.sort]) S.sort = timed ? 'gain' : 'name';
+  const sort = el('select', { 'aria-label': 'Sort by' }, Object.entries(opts).map(([k, v]) => el('option', { value: k, selected: S.sort === k ? '' : null }, v)));
   const count = span('muted', ''), list = el('div'), rows = O.rows;
   const fill = () => {
     const words = S.q.toLowerCase().split(/\s+/).filter(Boolean);
     const found = rows.filter(r => words.every(w => r[0].toLowerCase().includes(w)));
-    if (S.sort === 'name' || !opts[S.sort]) found.sort((a, b) => a[0].localeCompare(b[0]));
-    if (S.sort === 'high') found.sort((a, b) => b[1] - a[1]);
-    if (S.sort === 'low') found.sort((a, b) => a[1] - b[1]);
+    if (SORTS[S.sort]) found.sort(SORTS[S.sort]);
     count.textContent = found.length === 1 ? '1 item' : found.length.toLocaleString('en-US') + ' items';
     const some = found.slice(0, S.n), out = [found.length ? (tab === 'best' ? bestList : dayList)(some, rows) : el('p', { class: 'note' }, 'No items match. Try fewer letters.')];
     if (found.length > S.n) {
@@ -269,45 +378,60 @@ function drawList() {
     list.replaceChildren(...out);
   };
   q.addEventListener('input', () => { S.q = q.value; S.n = STEP; fill(); });
-  sort.addEventListener('change', () => { S.sort = sort.value; S.n = STEP; fill(); });
+  sortBy = (key, first) => {
+    S.sort = key; S.n = STEP; sort.value = key;
+    const at = list.querySelector('.scroll')?.scrollLeft;
+    fill();
+    if (at) list.querySelector('.scroll').scrollLeft = at;
+    if (first) list.querySelector(`th[aria-sort$=ending] button`)?.focus({ preventScroll: true });
+  };
+  sort.addEventListener('change', () => sortBy(sort.value));
   const days = house().days, notes = [];
   if (tab === 'best' && !rows.some(r => r[4] !== null)) {
     notes.push(el('p', { class: 'note' }, `Best days show up after about three weeks of prices. ${days} ${days === 1 ? 'day' : 'days'} so far.` + (rows.some(r => r[6] !== null) ? '' : ' Best times of day come sooner, after about a week.')));
   } else if (tab === 'best') notes.push(el('p', { class: 'muted', style: 'margin-top: 14px' }, 'Green says when to sell, purple when to buy. Strong means the pattern shows up very steadily, fair means it probably holds. Without one, the price moves too randomly to say.'));
-  else notes.push(el('p', { class: 'muted', style: 'margin-top: 14px' }, 'Average lowest price each day, newest first.' + (phone.matches ? ' Tap an item for every day.' : '')));
-  box.replaceChildren(...notes, el('div', { class: 'tools' }, q, sort, count), list);
+  else {
+    notes.push(el('p', { class: 'muted', style: 'margin-top: 14px' }, 'Average lowest price each day, newest first.' + (phone.matches ? ' Tap an item for every day.' : ' Click a heading to sort.')));
+    notes.push(anyTrend ? el('p', { class: 'muted' }, 'Steady means this week\'s prices are clearly above or below last week\'s, not just one odd day.')
+      : el('p', { class: 'note' }, `Trends show up after about 12 days of prices. ${days} ${days === 1 ? 'day' : 'days'} so far.`));
+  }
+  box.replaceChildren(...notes, el('div', { class: 'tools' }, q, sort, count), O.rows.some(r => RARITY[r[9]]) ? el('p', { class: 'key' }, 'Item rarity: ', RARITY.map((name, i) => span('name q' + i, name))) : '', list);
   fill();
 }
 function bestList(some, rows) {
   const anyDay = rows.some(r => r[4] !== null), anyHour = rows.some(r => r[6] !== null);
   if (phone.matches) return el('div', { class: 'cards' }, some.map(r => {
-    const top = [el('div', { class: 'top' }, span('name', r[0]), el('span', null, money(r[1]))), anyDay || anyHour ? timing(r[4], r[6]) : null];
+    const top = [el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, money(r[1]))), anyDay || anyHour ? timing(r[4], r[6]) : null];
     const more = el('div', { class: 'more-in' }, r[5] ? el('div', { class: 'wk' }, r[5].map((v, i) => el('div', { style: r[4] ? heat(v) : null }, el('small', null, DAY[i].slice(0, 3)), v == null ? '-' : pct(v)))) : null,
       el('p', null, `Vendor pays ${r[3] ? money(r[3]) : 'nothing'}. ${r[2]} ${r[2] === 1 ? 'day' : 'days'} of prices.`));
     return el('details', { class: 'card' }, el('summary', null, top), more);
   }));
-  const heads = ['Item', 'Usual price'];
+  const heads = [['Item', 'name', 'nameback'], ['Usual price', 'high', 'low']];
   if (anyDay) heads.push('Best day to sell', 'Cheapest day to buy');
   if (anyHour) heads.push('Best time to sell', 'Cheapest time to buy');
   if (anyDay) heads.push(...DAY.map(d => d.slice(0, 3)));
   heads.push('Vendor pays', 'Days of prices');
-  const t = table(null, heads, some.map(r => el('tr', null, el('td', { class: 'name' }, r[0]), el('td', { class: 'money' }, money(r[1])), timingCells(r[4], r[6], anyDay, anyHour),
+  const t = table(null, heads, some.map(r => el('tr', null, item('td', r[0], r[9]), el('td', { class: 'money' }, money(r[1])), timingCells(r[4], r[6], anyDay, anyHour),
     anyDay ? DAY.map((_, i) => el('td', { style: r[4] ? heat(r[5][i]) : null }, r[5] && r[5][i] != null ? pct(r[5][i]) : '')) : null,
     el('td', { class: 'money' }, r[3] ? money(r[3]) : ''), el('td', null, String(r[2])))));
   t.classList.add('list');
   return t;
 }
-const changeText = c => c == null ? null : span(c > 0.005 ? 'sell' : c < -0.005 ? 'down' : '', pct(c));
+function trendText(r) {
+  const t = TREND.get(r);
+  if (!t) return null;
+  return t.steady ? el('span', null, span(t.steady > 0 ? 'sell' : 'down', pct(t.change)), el('span', { class: 'sure' }, 'steady')) : span('wait', pct(t.change));
+}
 function dayList(some, rows) {
   const wide = Math.max(1, ...rows.map(r => r[8].length)), shown = O.shown.slice(0, wide);
   if (phone.matches) return el('div', { class: 'cards' }, some.map(r => el('details', { class: 'card' },
-    el('summary', null, el('div', { class: 'top' }, span('name', r[0]), el('span', null, r[8][0] == null ? span('wait', 'none today') : money(r[8][0]))),
-      el('div', { class: 'sub' }, span('muted', 'Usually ' + money(r[1])), sparkline(r[8], 90, 22), changeText(r[7]))),
+    el('summary', null, el('div', { class: 'top' }, item('span', r[0], r[9]), el('span', null, r[8][0] == null ? span('wait', 'none today') : money(r[8][0]))),
+      el('div', { class: 'sub' }, span('muted', 'Usually ' + money(r[1])), sparkline(r[8], 90, 22), trendText(r))),
     el('div', { class: 'more-in' }, el('div', { class: 'dl' }, shown.flatMap((d, i) => r[8][i] == null ? [] : [el('span', null, dayName(d, { weekday: 'short' })), el('span', null, money(r[8][i]))]))))));
-  const line = rows.some(r => r[8].length > 1), change = rows.some(r => r[7] != null);
-  const heads = ['Item', 'Usual price', ...(line ? ['Last two weeks'] : []), ...(change ? ['Week\u00a0vs last\u00a0week'] : []), ...shown.map((d, i) => i ? dayName(d, { weekday: 'short' }) : 'Today')];
-  const t = table(null, heads, some.map(r => el('tr', null, el('td', { class: 'name' }, r[0]), el('td', { class: 'money' }, money(r[1])),
-    line ? el('td', null, sparkline(r[8])) : null, change ? el('td', null, changeText(r[7])) : null, shown.map((_, i) => el('td', { class: 'money' }, money(r[8][i]))))));
+  const line = rows.some(r => r[8].length > 1), change = anyTrend;
+  const heads = [['Item', 'name', 'nameback'], ['Usual price', 'high', 'low'], ...(line ? ['Last two weeks'] : []), ...(change ? [['Week\u00a0vs last\u00a0week', 'up', 'down']] : []), ...shown.map((d, i) => i ? dayName(d, { weekday: 'short' }) : ['Today', 'today', 'todaylow'])];
+  const t = table(null, heads, some.map(r => el('tr', null, item('td', r[0], r[9]), el('td', { class: 'money' }, money(r[1])),
+    line ? el('td', null, sparkline(r[8])) : null, change ? el('td', null, trendText(r)) : null, shown.map((_, i) => el('td', { class: 'money' }, money(r[8][i]))))));
   t.classList.add('list');
   return t;
 }
@@ -322,7 +446,7 @@ $('note-ok').addEventListener('click', () => { $('note').hidden = true; });
 
 const here = O.houses.find(h => h.page === O.page);
 S.ruleset = here.ruleset; S.faction = here.faction;
-try { localStorage.setItem('rtr-page', O.page); S.q = sessionStorage.getItem('rtr-find') || ''; sessionStorage.removeItem('rtr-find'); } catch { /* private mode */ }
+try { localStorage.setItem('rtr-page', O.page); S.q = sessionStorage.getItem('rtr-find') || ''; sessionStorage.removeItem('rtr-find'); S.sort = sessionStorage.getItem('rtr-sort') || S.sort; sessionStorage.removeItem('rtr-sort'); } catch { /* private mode */ }
 showUpdated(); setInterval(showUpdated, 60000);
 choices();
 $('bar').hidden = false;
