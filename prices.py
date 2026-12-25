@@ -95,12 +95,13 @@ def api(path, namespace, token, **extra):
 
 
 def house_prices(ruleset_id, house, token):
-    """Lowest price per item, in copper."""
-    low = {}
+    """Lowest price per item, in copper, and how many auctions there are for it."""
+    low, listed = {}, {}
 
     def add(item, unit):
-        if item and unit and unit > 0 and (item not in low or unit < low[item]):
-            low[item] = int(unit)
+        if item and unit and unit > 0:
+            low[item] = min(int(unit), low.get(item, int(unit)))
+            listed[item] = listed.get(item, 0) + 1
 
     base = f"/data/wow/ruleset/{ruleset_id}/auctions/{house}"
     for a in api(base, "dynamic", token).get("auctions") or []:
@@ -113,11 +114,15 @@ def house_prices(ruleset_id, house, token):
     except urllib.error.HTTPError as e:
         if e.code != 404:       # 404: this house has no separate list
             raise
-    return low
+    return low, listed
 
 
 def day_file(state, ruleset, faction, day):
     return state / "history" / ruleset / faction / f"{day}.npz"
+
+
+def listed_file(state, ruleset, faction):
+    return state / "listed" / ruleset / f"{faction}.json"
 
 
 def write_atomic(path, write):
@@ -146,6 +151,20 @@ def save_hour(state, ruleset, faction, low, now):
     write_atomic(path, lambda f: np.savez_compressed(f, ids=ids, hours=hours))
 
 
+def save_listed(state, ruleset, faction, listed, now):
+    """How many auctions each item has right now. Only the latest count is kept."""
+    write_json(listed_file(state, ruleset, faction), {"day": now.date().isoformat(), "hour": now.hour, "items": listed})
+
+
+def load_listed(state, ruleset, faction, clock):
+    """The counts that belong to the prices from that hour, or nothing."""
+    path = listed_file(state, ruleset, faction)
+    saved = json.loads(path.read_text("utf-8")) if path.exists() else None
+    if not saved or dt.date.fromisoformat(saved["day"]).toordinal() * 24 + saved["hour"] != clock:
+        return {}
+    return {int(k): v for k, v in saved["items"].items()}
+
+
 def write_json(path, value):
     text = json.dumps(value, ensure_ascii=False).encode()
     write_atomic(path, lambda f: f.write(text))
@@ -155,6 +174,9 @@ def delete_old(state, today):
     first = (today - dt.timedelta(days=KEEP_DAYS - 1)).isoformat()
     for path in (state / "history").glob("*/*/*.npz"):
         if path.stem < first:
+            path.unlink()
+    for path in (state / "listed").glob("*/*.json"):
+        if json.loads(path.read_text("utf-8"))["day"] < first:
             path.unlink()
     first = (today - dt.timedelta(days=NAME_DAYS)).isoformat()
     names = load_looked_up(state)
@@ -323,13 +345,14 @@ def download(state):
     for ruleset, (ruleset_id, houses) in RULESETS.items():
         for faction, house in zip(FACTIONS, houses):
             try:
-                low = house_prices(ruleset_id, house, token)
+                low, listed = house_prices(ruleset_id, house, token)
             except Exception as e:
                 print(f"{ruleset} {faction}: no prices this hour ({e})")
                 continue
             print(f"{ruleset} {faction}: {len(low)} items")
             if low:
                 save_hour(state, ruleset, faction, low, now)
+                save_listed(state, ruleset, faction, listed, now)
                 seen |= low.keys()
                 good += 1
     if not good:
@@ -507,7 +530,32 @@ def house_page(ruleset, faction, history, names, info, shown, today):
         "day": timing(*d_mkt, 0), "time": timing(*h_mkt, 0),
         "top": top,
     }
-    return summary, rows
+    side = {"clock": clock[-1], "now": {int(i): int(round(x)) for i, x in zip(ids, latest) if np.isfinite(x)},
+            "usual": {int(i): float(x) for i, x in zip(ids, usual)}}
+    return summary, rows, side
+
+
+def compare(rows, sides, listed, names):
+    """For the Compare tab: the latest price and number of auctions of every item at each of a
+    ruleset's auction houses. The items are this page's rows, then the ones only the others have.
+    """
+    newest = max(s["clock"] for s in sides.values())
+    now = {f: s["now"] if newest - s["clock"] <= 2 else {} for f, s in sides.items()}      # skip a house that is behind
+    ids = [row[11] for row in rows]
+    more = [i for i in sorted(set().union(*now.values()) - set(ids)) if names.get(i, ("",))[0]]
+    ids += more
+
+    def odd(i):
+        """One silly listing would make the difference between Alliance and Horde look huge."""
+        pair = [(now[f][i], sides[f]["usual"][i]) for f in FACTIONS[:2] if i in now.get(f, {})]
+        if len(pair) < 2:
+            return False
+        low, high = sorted(p for p, _ in pair)
+        return high > 5 * low or any(max(p, u) > 2 * min(p, u) for p, u in pair)
+
+    return {"more": [[names[i][0], names[i][2], i] for i in more], "odd": [n for n, i in enumerate(ids) if odd(i)],
+            "now": {f: [p.get(i) for i in ids] for f, p in now.items()},
+            "listed": {f: [listed[f].get(i) if i in p else None for i in ids] for f, p in now.items()}}
 
 
 def page(state, site):
@@ -518,27 +566,30 @@ def page(state, site):
     names = {int(k): (v[1], v[2], v[3] if len(v) > 3 else None) for k, v in load_looked_up(state).items() if v[1]}
     names.update(names_from_file())
     info = {k: v[1] for k, v in load_info(state).items() if v[1]}
-    houses, pages = [], []
+    houses, pages, compared = [], [], []
     for ruleset in RULESETS:
+        sides, start = {}, len(pages)
         for faction in FACTIONS:
             history = read_house(state, ruleset, faction, today)
             if history is None or len(history[1]) == 0:
                 continue
-            summary, rows = house_page(ruleset, faction, history, names, info, shown, today)
+            summary, rows, sides[faction] = house_page(ruleset, faction, history, names, info, shown, today)
             houses.append({"page": f"{ruleset}-{faction}.html".lower(), **summary})
             pages.append(rows)
+        listed = {f: load_listed(state, ruleset, f, s["clock"]) for f, s in sides.items()}
+        compared += [compare(rows, sides, listed, names) for rows in pages[start:]]
 
     if site.exists():
         shutil.rmtree(site)
     shutil.copytree(HERE / "page", site, ignore=shutil.ignore_patterns("house.html"))
     template = (HERE / "page" / "house.html").read_text("utf-8")
     top = [h.pop("top") for h in houses]
-    for house, best, rows in zip(houses, top, pages):
+    for house, best, rows, side in zip(houses, top, pages, compared):
         # Many items share lines such as "Binds when equipped", so each line is written once.
         lines = {}
         for row in rows:
             row[10] = [lines.setdefault(x, len(lines)) for x in row[10]] if row[10] else None
-        prices = {"updated": updated, "shown": shown, "houses": houses, "page": house["page"], "top": best, "lines": list(lines), "rows": rows}
+        prices = {"updated": updated, "shown": shown, "houses": houses, "page": house["page"], "top": best, "lines": list(lines), "rows": rows, "compare": side}
         text = json.dumps(prices, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
         (site / house["page"]).write_text(template.replace("__PRICES__", text), "utf-8")
     links = "\n".join(f'    <li><a href="{h["page"]}">{h["ruleset"]} {h["faction"]}</a></li>' for h in houses)
