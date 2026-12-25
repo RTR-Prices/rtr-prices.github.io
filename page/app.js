@@ -3,10 +3,11 @@
 const $ = id => document.getElementById(id);
 const DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const COLOR = { Alliance: '#4f8fe0', Horde: '#e0605a', Blackwater: '#1fa588' };
-const TABS = ['overview', 'gather', 'craft', 'best', 'days'];
+const TABS = ['overview', 'gather', 'craft', 'compare', 'best', 'days'];
 const STEP = 60;
 const phone = matchMedia('(max-width: 760px)');
-const S = { tab: 'overview', ruleset: '', faction: '', q: '', sort: 'high', n: STEP, job: 'All items', all25: false, kind: 'all', craft: 'all', skill: '' };
+const S = { tab: 'overview', ruleset: '', faction: '', q: '', sort: 'high', n: STEP, job: 'All items', all25: false, kind: 'all', craft: 'all', skill: '',
+  cmp: { kind: 'all', sort: 'gap', fees: false } };
 // Everything this page shows is written into the page itself.
 const O = JSON.parse(document.getElementById('prices').textContent);
 
@@ -84,11 +85,13 @@ function openTab(tab, focus) {
   }
   if (focus) $('tab-' + tab).focus();
   history.replaceState(null, '', '#tab-is-' + tab);
+  try { localStorage.setItem('rtr-tab', tab); } catch { /* private mode */ }
   draw();
 }
 function draw() {
   hideTip();
-  if (S.tab === 'overview') drawOverview(); else drawList();
+  $('factions').hidden = S.tab === 'compare';      // Compare shows all of them
+  if (S.tab === 'overview') drawOverview(); else if (S.tab === 'compare') drawCompare(); else drawList();
 }
 
 // ---- charts ------------------------------------------------------------
@@ -224,7 +227,7 @@ function openItem(r) {
   list.push(...learn(r));
   if (r[4]) list.push(['Highest price day', sell(r[4], i => DAY[i])]);
   if (r[6]) list.push(['Highest price time', sell(r[6], hourName)]);
-  $('item').replaceChildren(el('div', { class: 'top' }, item('h2', r[0], r[9]), close), el('div', { class: 'about' }, gameInfo(r) || el('p', { class: 'muted' }, 'No item details available.'), pairs(list)), wowhead(r) || '', itemChart(r));
+  $('item').replaceChildren(el('div', { class: 'top' }, item('h2', r[0], r[9]), close), el('div', { class: 'about' }, gameInfo(r) || el('p', { class: 'muted' }, 'No item details available.'), pairs(list)), wowhead(r) || '', S.tab === 'compare' ? el('p', { class: 'muted' }, `Prices at ${label(S.ruleset)} ${S.faction}:`) : '', itemChart(r));
   $('item').showModal();
 }
 function peek(ev, r) {
@@ -262,10 +265,10 @@ function marketText(m) {
 // A heading is plain text, or [text, first sort, second sort] for one that sorts the list.
 function heading(h) {
   if (!Array.isArray(h)) return el('th', { scope: 'col' }, h);
-  const [text, first, second] = h, on = S.sort === first || S.sort === second;
-  const up = ['name', 'low', 'nowlow', 'down', 'hourdown', 'skill', 'recipe'].includes(S.sort);
+  const [text, first, second] = h, sort = S.tab === 'compare' ? S.cmp.sort : S.sort, on = sort === first || sort === second;
+  const up = ['name', 'low', 'nowlow', 'down', 'hourdown', 'skill', 'recipe', 'gaplow', 'Alliancelow', 'Hordelow', 'Blackwaterlow'].includes(sort);
   const b = el('button', { type: 'button', class: 'sort' }, text, el('span', { class: 'arrow', 'aria-hidden': 'true' }, on ? (up ? '\u25b2' : '\u25bc') : '\u2195'));
-  b.addEventListener('click', () => sortBy(S.sort === first ? second : first, first));
+  b.addEventListener('click', () => sortBy(sort === first ? second : first, first));
   return el('th', { scope: 'col', 'aria-sort': on ? (up ? 'ascending' : 'descending') : 'none' }, b);
 }
 function table(id, heads, rows) {
@@ -810,6 +813,81 @@ function dayList(some, rows) {
   return t;
 }
 
+// ---- the auction houses side by side ------------------------------------------
+const AH = ['Alliance', 'Horde', 'Blackwater'].filter(f => O.compare?.now[f]);
+// What the auction house keeps from a sale. The deposit isn't part of it.
+const CUT = { Alliance: 0.05, Horde: 0.05, Blackwater: 0.15 };
+const FEW = 5;      // fewer auctions than this, and the Blackwater price is grayed out
+function drawCompare() {
+  const C = O.compare, odd = new Set(C.odd), my = S.cmp;
+  const save = () => { try { localStorage.setItem('rtr-compare', JSON.stringify(my)); } catch { /* private mode */ } };
+  const all = [...O.rows, ...C.more.map(([name, rarity, id]) => Object.assign([name], { 8: [], 9: rarity, 11: id, extra: true }))]
+    .map((r, i) => {
+      const price = {}, count = {};
+      for (const f of AH) { const p = C.now[f][i]; price[f] = p == null ? null : my.fees ? Math.floor(p * (1 - CUT[f]) + 1e-6) : p; count[f] = C.listed[f][i]; }
+      const a = price.Alliance, b = price.Horde, both = a != null && b != null;
+      return { r, price, count, odd: odd.has(i), gap: both ? Math.abs(a - b) : null, pct: both ? Math.max(a, b) / Math.max(1, Math.min(a, b)) - 1 : null, high: both && a !== b ? (a > b ? 'Alliance' : 'Horde') : null };
+    }).filter(x => AH.some(f => x.price[f] != null));
+  const kinds = { all: ['All items', () => true], ...Object.fromEntries(['herbs', 'ore', 'leather', 'fish'].map(k => [k, [GATHERED[k][0], gathered(k)]])), craft: ['Crafted items', crafted('all')] };
+  const sorts = { gap: 'Biggest difference', gaplow: 'Smallest difference', pct: 'Biggest % difference', name: 'Name A to Z', nameback: 'Name Z to A',
+    ...Object.fromEntries(AH.flatMap(f => [[f, `Highest ${f} price`], [f + 'low', `Lowest ${f} price`]])) };
+  if (!kinds[my.kind]) my.kind = 'all';
+  if (!sorts[my.sort]) my.sort = 'gap';
+  const choice = (name, list, now) => el('select', { 'aria-label': name }, list.map(([k, v]) => el('option', { value: k, selected: k === now ? '' : null }, v)));
+  const q = el('input', { type: 'search', placeholder: 'Find an item...', 'aria-label': 'Find an item', value: S.q });
+  const kind = choice('Items', Object.entries(kinds).map(([k, v]) => [k, v[0]]), my.kind), sort = choice('Sort by', Object.entries(sorts), my.sort);
+  const fees = el('div', { class: 'pick', role: 'group', 'aria-label': 'Price or after fees' }, [['Price', false], ['After fees', true]].map(([text, on]) => {
+    const b = el('button', { type: 'button', 'aria-pressed': my.fees === on }, text);
+    b.addEventListener('click', () => { my.fees = on; save(); drawCompare(); $('compare').querySelector('.pick [aria-pressed=true]').focus(); });
+    return b;
+  }));
+  const count = span('muted', ''), list = el('div');
+  // Items that can't be sorted fairly go last: no price on one side, or one odd listing.
+  const order = () => {
+    const back = my.sort.endsWith('low') ? 1 : -1, key = my.sort.replace(/low$/, ''), get = x => key in x ? x[key] : x.price[key];
+    if (key.startsWith('name')) return (a, b) => SORTS[key](a.r, b.r);
+    const last = x => get(x) == null ? 2 : x.odd && (key === 'gap' || key === 'pct') ? 1 : 0;
+    return (a, b) => last(a) - last(b) || back * (get(a) - get(b)) || byName(a.r, b.r);
+  };
+  const price = (x, f) => {
+    if (x.price[f] == null) return span('wait', 'none now');
+    const few = f === 'Blackwater' && x.count[f] != null && x.count[f] < FEW;
+    return el('span', null, few ? span('wait', money(x.price[f])) : x.high === f && !x.odd ? span('sell', money(x.price[f])) : money(x.price[f]),
+      x.count[f] == null ? null : el('small', { class: 'listed' }, `${x.count[f].toLocaleString('en-US')} listed`));
+  };
+  const gap = x => x.gap == null ? '' : x.odd ? span('wait', 'jumpy') : el('span', null, x.gap ? money(x.gap) : 'none', x.gap ? span('when', pct(x.pct).slice(1)) : null);
+  const name = x => x.r.extra ? el('td', { class: 'name' + (RARITY[x.r[9]] ? ' q' + x.r[9] : '') }, x.r[0]) : linked('td', x.r);
+  const fill = () => {
+    const words = S.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = all.filter(x => kinds[my.kind][1](x.r) && words.every(w => gatherMatch(x.r[0], w))).sort(order());
+    count.textContent = found.length === 1 ? '1 item' : found.length.toLocaleString('en-US') + ' items';
+    const some = found.slice(0, S.n);
+    const out = [!found.length ? el('p', { class: 'note' }, 'No items match. Try fewer letters or other items.')
+      : phone.matches ? el('div', { class: 'cards' }, some.map(x => el('div', { class: 'card flat' },
+        el('div', { class: 'top' }, item('span', x.r[0], x.r[9]), x.gap == null ? el('span') : el('span', null, span('muted', 'Difference '), gap(x))),
+        el('div', { class: 'pair three' }, AH.map(f => el('div', null, el('small', null, f), price(x, f)))))))
+      : table(null, [['Item', 'name', 'nameback'], ...AH.slice(0, 2).map(f => [f, f, f + 'low']), ['Difference', 'gap', 'gaplow'], ...AH.slice(2).map(f => [f, f, f + 'low'])],
+        some.map(x => el('tr', null, name(x), AH.slice(0, 2).map(f => el('td', { class: 'money' }, price(x, f))), el('td', { class: 'money' }, gap(x)), AH.slice(2).map(f => el('td', { class: 'money side' }, price(x, f))))))];
+    out[0].querySelector('table')?.classList.add('list');
+    if (found.length > S.n) {
+      const more = el('button', { type: 'button', class: 'more' }, 'Show more');
+      more.addEventListener('click', () => { S.n += STEP; fill(); });
+      out.push(more);
+    }
+    list.replaceChildren(...out);
+  };
+  sortBy = (key, first) => { my.sort = key; S.n = STEP; sort.value = key; save(); fill(); if (first) list.querySelector('th[aria-sort$=ending] button')?.focus({ preventScroll: true }); };
+  q.addEventListener('input', () => { S.q = q.value; S.n = STEP; fill(); });
+  kind.addEventListener('change', () => { my.kind = kind.value; S.n = STEP; save(); fill(); });
+  sort.addEventListener('change', () => sortBy(sort.value));
+  $('compare').replaceChildren(
+    el('p', { class: 'muted', style: 'margin-top: 14px' }, `The latest hourly prices at the ${label(S.ruleset)} auction houses. Green is the higher of Alliance and Horde, and Difference compares those two.`),
+    el('p', { class: 'hint' }, my.fees ? 'After fees takes off the auction house cut: 5% on Alliance and Horde, 15% on Blackwater, going by player reports. Deposits are not included.' : 'Blackwater is for reference. Its price is gray when only a few are listed.'),
+    el('p', { class: 'hint' }, 'Prices are for informational purposes only.'),
+    el('div', { class: 'tools' }, q, kind, sort, fees, count), list);
+  fill();
+}
+
 // ---- start ---------------------------------------------------------------------
 // Copying a name or a few rows is fine. A big copy still works, with a friendly reminder.
 document.addEventListener('copy', () => {
@@ -822,7 +900,9 @@ $('note-ok').addEventListener('click', () => { $('note').hidden = true; });
 
 const here = O.houses.find(h => h.page === O.page);
 S.ruleset = here.ruleset; S.faction = here.faction;
-try { localStorage.setItem('rtr-page', O.page); S.q = sessionStorage.getItem('rtr-find') || ''; sessionStorage.removeItem('rtr-find'); S.sort = sessionStorage.getItem('rtr-sort') || S.sort; sessionStorage.removeItem('rtr-sort'); S.kind = sessionStorage.getItem('rtr-kind') || S.kind; sessionStorage.removeItem('rtr-kind'); S.craft = sessionStorage.getItem('rtr-craft') || S.craft; sessionStorage.removeItem('rtr-craft'); S.skill = sessionStorage.getItem('rtr-skill') || ''; sessionStorage.removeItem('rtr-skill'); } catch { /* private mode */ }
+try { localStorage.setItem('rtr-page', O.page); S.q = sessionStorage.getItem('rtr-find') || ''; sessionStorage.removeItem('rtr-find'); S.sort = sessionStorage.getItem('rtr-sort') || S.sort; sessionStorage.removeItem('rtr-sort'); S.kind = sessionStorage.getItem('rtr-kind') || S.kind; sessionStorage.removeItem('rtr-kind'); S.craft = sessionStorage.getItem('rtr-craft') || S.craft; sessionStorage.removeItem('rtr-craft'); S.skill = sessionStorage.getItem('rtr-skill') || ''; sessionStorage.removeItem('rtr-skill');
+  const c = JSON.parse(localStorage.getItem('rtr-compare') || '{}');
+  Object.assign(S.cmp, { kind: c.kind || 'all', sort: c.sort || 'gap', fees: c.fees === true }); } catch { /* private mode */ }
 showUpdated(); setInterval(showUpdated, 60000);
 choices();
 $('bar').hidden = false;
@@ -834,5 +914,7 @@ TABS.forEach((t, i) => {
   });
 });
 const asked = location.hash.replace('#tab-is-', '');      // not a plain id, so the browser doesn't scroll to it
-openTab(TABS.includes(asked) ? asked : 'overview');
+let first = 'overview';
+try { if (localStorage.getItem('rtr-tab') === 'compare') first = 'compare'; } catch { /* private mode */ }      // back to Compare if it was open last
+openTab(TABS.includes(asked) ? asked : first);
 phone.addEventListener('change', draw);

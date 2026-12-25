@@ -155,3 +155,8 @@ footer { margin-top: 34px; padding-bottom: 30px; color: var(--muted); font-size:
 }
 .links { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 10px 0; }
 .links a { padding: 4px 0; }
+.listed { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.card.flat { padding: 11px 13px; }
+.pair.three { grid-template-columns: repeat(3, 1fr); }
+.pair.three .listed { font-size: 11px; }
+td.side { border-left: 1px solid var(--line); }
