@@ -7,7 +7,7 @@ const TABS = ['overview', 'gather', 'craft', 'compare', 'best', 'days'];
 const STEP = 60;
 const phone = matchMedia('(max-width: 760px)');
 const S = { tab: 'overview', ruleset: '', faction: '', q: '', sort: 'high', n: STEP, job: 'All items', all25: false, kind: 'all', craft: 'all', skill: '',
-  cmp: { kind: 'all', sort: 'gap', fees: false } };
+  cmp: { kind: 'all', sort: 'gap' } };
 // Everything this page shows is written into the page itself.
 const O = JSON.parse(document.getElementById('prices').textContent);
 
@@ -815,8 +815,6 @@ function dayList(some, rows) {
 
 // ---- the auction houses side by side ------------------------------------------
 const AH = ['Alliance', 'Horde', 'Blackwater'].filter(f => O.compare?.now[f]);
-// What the auction house keeps from a sale. The deposit isn't part of it.
-const CUT = { Alliance: 0.05, Horde: 0.05, Blackwater: 0.15 };
 const FEW = 5;      // fewer auctions than this, and the Blackwater price is grayed out
 function drawCompare() {
   const C = O.compare, odd = new Set(C.odd), my = S.cmp;
@@ -824,7 +822,7 @@ function drawCompare() {
   const all = [...O.rows, ...C.more.map(([name, rarity, id]) => Object.assign([name], { 8: [], 9: rarity, 11: id, extra: true }))]
     .map((r, i) => {
       const price = {}, count = {};
-      for (const f of AH) { const p = C.now[f][i]; price[f] = p == null ? null : my.fees ? Math.floor(p * (1 - CUT[f]) + 1e-6) : p; count[f] = C.listed[f][i]; }
+      for (const f of AH) { const p = C.now[f][i]; price[f] = p ?? null; count[f] = C.listed[f][i]; }
       const a = price.Alliance, b = price.Horde, both = a != null && b != null;
       return { r, price, count, odd: odd.has(i), gap: both ? Math.abs(a - b) : null, pct: both ? Math.max(a, b) / Math.max(1, Math.min(a, b)) - 1 : null, high: both && a !== b ? (a > b ? 'Alliance' : 'Horde') : null };
     }).filter(x => AH.some(f => x.price[f] != null));
@@ -836,11 +834,6 @@ function drawCompare() {
   const choice = (name, list, now) => el('select', { 'aria-label': name }, list.map(([k, v]) => el('option', { value: k, selected: k === now ? '' : null }, v)));
   const q = el('input', { type: 'search', placeholder: 'Find an item...', 'aria-label': 'Find an item', value: S.q });
   const kind = choice('Items', Object.entries(kinds).map(([k, v]) => [k, v[0]]), my.kind), sort = choice('Sort by', Object.entries(sorts), my.sort);
-  const fees = el('div', { class: 'pick', role: 'group', 'aria-label': 'Price or after fees' }, [['Price', false], ['After fees', true]].map(([text, on]) => {
-    const b = el('button', { type: 'button', 'aria-pressed': my.fees === on }, text);
-    b.addEventListener('click', () => { my.fees = on; save(); drawCompare(); $('compare').querySelector('.pick [aria-pressed=true]').focus(); });
-    return b;
-  }));
   const count = span('muted', ''), list = el('div');
   // Items that can't be sorted fairly go last: no price on one side, or one odd listing.
   const order = () => {
@@ -882,9 +875,9 @@ function drawCompare() {
   sort.addEventListener('change', () => sortBy(sort.value));
   $('compare').replaceChildren(
     el('p', { class: 'muted', style: 'margin-top: 14px' }, `The latest hourly prices at the ${label(S.ruleset)} auction houses. Green is the higher of Alliance and Horde, and Difference compares those two.`),
-    el('p', { class: 'hint' }, my.fees ? 'After fees takes off the auction house cut: 5% on Alliance and Horde, 15% on Blackwater, going by player reports. Deposits are not included.' : 'Blackwater is for reference. Its price is gray when only a few are listed.'),
+    el('p', { class: 'hint' }, 'Blackwater is for reference. Its price is gray when only a few are listed.'),
     el('p', { class: 'hint' }, 'Prices are for informational purposes only.'),
-    el('div', { class: 'tools' }, q, kind, sort, fees, count), list);
+    el('div', { class: 'tools' }, q, kind, sort, count), list);
   fill();
 }
 
@@ -902,7 +895,7 @@ const here = O.houses.find(h => h.page === O.page);
 S.ruleset = here.ruleset; S.faction = here.faction;
 try { localStorage.setItem('rtr-page', O.page); S.q = sessionStorage.getItem('rtr-find') || ''; sessionStorage.removeItem('rtr-find'); S.sort = sessionStorage.getItem('rtr-sort') || S.sort; sessionStorage.removeItem('rtr-sort'); S.kind = sessionStorage.getItem('rtr-kind') || S.kind; sessionStorage.removeItem('rtr-kind'); S.craft = sessionStorage.getItem('rtr-craft') || S.craft; sessionStorage.removeItem('rtr-craft'); S.skill = sessionStorage.getItem('rtr-skill') || ''; sessionStorage.removeItem('rtr-skill');
   const c = JSON.parse(localStorage.getItem('rtr-compare') || '{}');
-  Object.assign(S.cmp, { kind: c.kind || 'all', sort: c.sort || 'gap', fees: c.fees === true }); } catch { /* private mode */ }
+  Object.assign(S.cmp, { kind: c.kind || 'all', sort: c.sort || 'gap' }); } catch { /* private mode */ }
 showUpdated(); setInterval(showUpdated, 60000);
 choices();
 $('bar').hidden = false;
