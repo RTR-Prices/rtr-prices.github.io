@@ -160,3 +160,4 @@ footer { margin-top: 34px; padding-bottom: 30px; color: var(--muted); font-size:
 .pair.three { grid-template-columns: repeat(3, 1fr); }
 .pair.three .listed { font-size: 11px; }
 td.side { border-left: 1px solid var(--line); }
+main section { scroll-margin-top: 9999px; }      /* an address like #compare opens the tab without scrolling down to it */

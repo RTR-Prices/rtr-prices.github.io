@@ -4,6 +4,8 @@ const $ = id => document.getElementById(id);
 const DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const COLOR = { Alliance: '#4f8fe0', Horde: '#e0605a', Blackwater: '#1fa588' };
 const TABS = ['overview', 'gather', 'craft', 'compare', 'best', 'days'];
+// How each tab is named in the address, such as #professions.
+const ENDING = { overview: 'overview', gather: 'gathering', craft: 'professions', compare: 'compare', best: 'times', days: 'daily' };
 const STEP = 60;
 const phone = matchMedia('(max-width: 760px)');
 const S = { tab: 'overview', ruleset: '', faction: '', q: '', sort: 'high', n: STEP, job: 'All items', all25: false, kind: 'all', craft: 'all', skill: '',
@@ -74,7 +76,7 @@ function choose(ruleset, faction, tab = S.tab) {
   const pick = here.find(h => h.faction === faction) || here[0] || O.houses[0];
   if (pick.page === O.page) return;
   try { localStorage.setItem('rtr-page', pick.page); sessionStorage.setItem('rtr-find', S.q); sessionStorage.setItem('rtr-sort', S.sort); sessionStorage.setItem('rtr-kind', S.kind); sessionStorage.setItem('rtr-craft', S.craft); sessionStorage.setItem('rtr-skill', S.skill); } catch { /* private mode */ }
-  location.href = pick.page + '#tab-is-' + tab;
+  location.href = pick.page + '#' + ENDING[tab];
 }
 function openTab(tab, focus) {
   S.tab = tab; S.n = STEP;
@@ -84,7 +86,8 @@ function openTab(tab, focus) {
     $('tab-' + t).tabIndex = t === tab ? 0 : -1;
   }
   if (focus) $('tab-' + tab).focus();
-  history.replaceState(null, '', '#tab-is-' + tab);
+  history.replaceState(null, '', '#' + ENDING[tab]);
+  document.title = `Rags to Riches: ${label(S.ruleset)} ${tab === 'compare' ? '' : S.faction + ' '}${$('tab-' + tab).textContent}`;
   try { localStorage.setItem('rtr-tab', tab); } catch { /* private mode */ }
   draw();
 }
@@ -906,8 +909,10 @@ TABS.forEach((t, i) => {
     if (by) openTab(TABS[(i + by + TABS.length) % TABS.length], true);
   });
 });
-const asked = location.hash.replace('#tab-is-', '');      // not a plain id, so the browser doesn't scroll to it
+// The tab an address asks for. Older links ended in #tab-is-craft and the like.
+const asked = () => { const end = location.hash.slice(1).toLowerCase(); return TABS.find(t => ENDING[t] === end || 'tab-is-' + t === end); };
+addEventListener('hashchange', () => { if (asked()) openTab(asked()); });
 let first = 'overview';
 try { if (localStorage.getItem('rtr-tab') === 'compare') first = 'compare'; } catch { /* private mode */ }      // back to Compare if it was open last
-openTab(TABS.includes(asked) ? asked : first);
+openTab(asked() || first);
 phone.addEventListener('change', draw);
