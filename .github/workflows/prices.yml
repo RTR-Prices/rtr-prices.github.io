@@ -23,7 +23,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.retry.outputs.page_url || steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,6 +77,15 @@ jobs:
       - name: Put the page online
         if: steps.prices.outputs.ready == 'true'
         id: deploy
+        continue-on-error: true      # the second try below decides
+        uses: actions/deploy-pages@v5
+      # Now and then GitHub can't find the page it has just stored. A minute later it usually can.
+      - name: Wait a minute
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - name: Put the page online (second try)
+        if: steps.deploy.outcome == 'failure'
+        id: retry
         uses: actions/deploy-pages@v5
       - name: Remove old copies of the history
         if: steps.prices.outputs.ready == 'true'
